@@ -3,7 +3,16 @@
 return [
     'default' => env('MAIL_PROVIDER', 'yandex'),
 
+    // Periodic IMAP sync. Off by default — use mail:sync or the admin button.
+    'sync_enabled' => filter_var(env('MAIL_SYNC_ENABLED', false), FILTER_VALIDATE_BOOL),
+
     'sync_interval_minutes' => (int) env('MAIL_SYNC_INTERVAL_MINUTES', 5),
+
+    // If the latest letter is from us and does not require a manager, the task waits on the client.
+    'own_domains' => array_values(array_filter(array_map(
+        'trim',
+        explode(',', (string) env('OWN_MAIL_DOMAINS', 'kelnik.pro,kelnik.ru')),
+    ))),
 
     'yandex' => [
         'host' => env('YANDEX_IMAP_HOST', 'imap.yandex.ru'),

@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace App\Domain\Projects;
 
+use App\Domain\Metrics\HypothesisMetricsRecorder;
 use App\Enums\MessageClassification;
 use App\Enums\ProjectStatus;
 use App\Models\AppSetting;
 use App\Models\Message;
 use App\Models\ProcessingLog;
 use App\Models\Project;
-use App\Domain\Metrics\HypothesisMetricsRecorder;
 use App\Support\ProjectNameNormalizer;
 
 /**
@@ -77,7 +77,7 @@ class AutoCreateProjectFromIncomingMail
             'name' => $name,
             'status' => ProjectStatus::Active,
             'description' => 'Автосоздан из темы Redmine',
-            'keywords' => $aliases === [] ? null : implode("\n", $aliases),
+            'keywords' => array_values(array_filter($aliases, ProjectNameNormalizer::isDistinctive(...))),
             'technical_sources' => "redmine\n",
         ]);
 
@@ -119,7 +119,7 @@ class AutoCreateProjectFromIncomingMail
     {
         $needles = array_values(array_unique(array_filter(
             array_merge([$name], $aliases),
-            static fn (string $s): bool => trim($s) !== '',
+            static fn (string $s): bool => ProjectNameNormalizer::isDistinctive($s),
         )));
 
         if ($needles === []) {
@@ -134,7 +134,9 @@ class AutoCreateProjectFromIncomingMail
         foreach ($projects as $project) {
             $haystacks = [(string) $project->name];
             foreach ($project->matchingRule?->keywords ?? [] as $keyword) {
-                $haystacks[] = (string) $keyword;
+                if (ProjectNameNormalizer::isDistinctive((string) $keyword)) {
+                    $haystacks[] = (string) $keyword;
+                }
             }
 
             foreach ($needles as $needle) {

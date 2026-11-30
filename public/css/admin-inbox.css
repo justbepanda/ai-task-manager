@@ -10,3 +10,50 @@
     box-shadow: none !important;
     background-image: none !important;
 }
+
+/* Orchid tables: never wrap ID digits (text-balance / narrow columns). */
+table th[data-column="id"],
+table td[data-column="id"],
+table th[data-column="id"] > div,
+table td[data-column="id"] > div {
+    white-space: nowrap !important;
+    word-break: keep-all !important;
+    overflow-wrap: normal !important;
+    text-wrap: nowrap !important;
+}
+
+/* Keep atomic values whole. Wide tables scroll instead of splitting names and dates. */
+.table-responsive { overflow-x:auto; overscroll-behavior-x:contain; }
+table.table { table-layout:auto !important; }
+table.table th, table.table td { white-space:nowrap !important; word-break:normal !important; overflow-wrap:normal !important; hyphens:none !important; vertical-align:top; }
+table.table td * { word-break:normal !important; hyphens:none !important; }
+table.table th > div, table.table td > div { text-wrap:nowrap; overflow-wrap:normal !important; }
+table.table td[data-column="summary"], table.table td[data-column="body"], table.table td[data-column="description"], table.table td[data-column="reason"], table.table td[data-column="ai_summary"], table.table td[data-column="manager_notes"] { white-space:normal !important; min-width:20rem; max-width:60rem; }
+table.table .table-rich { min-width:20rem; max-width:64rem; white-space:normal !important; text-wrap:wrap; }
+table.table .table-prose, table.table .table-prose * { white-space:normal !important; text-wrap:wrap; overflow-wrap:break-word !important; word-break:normal !important; line-height:1.5; }
+.table-title { display:block; max-width:min(64rem,76vw); overflow:hidden; text-overflow:ellipsis; white-space:nowrap !important; font-weight:600; text-decoration:none; }
+.table-rich .table-prose { margin-top:6px; color:#607084; font-size:.9rem; }
+.admin-tags { display:flex; flex-wrap:wrap; gap:6px; margin-top:9px; white-space:normal !important; text-wrap:wrap !important; }
+.admin-tag, .admin-tag:hover, .admin-tag:focus { display:inline-flex; align-items:baseline; gap:4px; max-width:min(44rem,76vw); padding:4px 9px; border-radius:7px; background:#edf1f5; color:#465569; font-size:.78rem; line-height:1.4; white-space:nowrap !important; text-wrap:nowrap !important; text-decoration:none !important; border-bottom:0 !important; }
+.admin-tag-label { flex:none; opacity:.82; }
+.admin-tag-value { overflow:hidden; text-overflow:ellipsis; white-space:nowrap !important; }
+.admin-tag--blue, .admin-tag--blue:hover {background:#e8f1ff;color:#225e9c}
+.admin-tag--green, .admin-tag--green:hover {background:#e5f4ec;color:#246949}
+.admin-tag--orange, .admin-tag--orange:hover {background:#fff0df;color:#93490b}
+.admin-tag--purple, .admin-tag--purple:hover {background:#f0eaff;color:#66439a}
+.admin-tag--red, .admin-tag--red:hover {background:#fdebec;color:#a23240}
+.table-date { white-space:nowrap !important; font-variant-numeric:tabular-nums; }
+@media(max-width:600px){table.table .table-rich{min-width:17rem}.table-title{max-width:78vw}.admin-tag{max-width:78vw}}
+table.table :is(td[data-column="summary"],td[data-column="body"],td[data-column="description"],td[data-column="reason"],td[data-column="ai_summary"],td[data-column="manager_notes"]) > * { white-space:normal !important; text-wrap:wrap !important; overflow-wrap:break-word !important; }
+.dashboard-metrics-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin:0 0 16px!important}
+.dashboard-metrics-grid>.col{padding:0;min-width:0}
+.dashboard-metrics-grid .dashboard-metric-card{padding:16px!important;border-top:3px solid transparent}
+.dashboard-metrics-grid small{white-space:nowrap}
+.dashboard-metric-card.metric-tone-needs_reply{border-top-color:#d2862d}
+.dashboard-metric-card.metric-tone-needs_testing{border-top-color:#8860b6}
+.dashboard-metric-card.metric-tone-waiting_client{border-top-color:#5487bd}
+.dashboard-metric-card.metric-tone-in_progress{border-top-color:#46956e}
+.dashboard-metric-card.metric-tone-closed{border-top-color:#9aa5b2}
+@media(max-width:1200px){.dashboard-metrics-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:640px){.dashboard-metrics-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard-metrics-grid .dashboard-metric-card{padding:12px!important}}
+table.table td[data-column="body"], table.table td[data-column="body"] > * { white-space:pre-wrap !important; text-wrap:wrap !important; }

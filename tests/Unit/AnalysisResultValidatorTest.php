@@ -145,6 +145,20 @@ class AnalysisResultValidatorTest extends TestCase
     /**
      * @param  list<int>  $candidates
      */
+    #[Test]
+    public function unknown_task_workflow_is_rejected(): void
+    {
+        $this->expectException(AnalysisValidationException::class);
+        $this->validator->validate($this->basePayload(['task_workflow' => 'invented']), $this->context(projectId: null, candidates: []));
+    }
+
+    #[Test]
+    public function malformed_project_memory_is_rejected(): void
+    {
+        $this->expectException(AnalysisValidationException::class);
+        $this->validator->validate($this->basePayload(['project_facts' => [['kind' => 'person', 'text' => ['bad']]]]), $this->context(projectId: null, candidates: []));
+    }
+
     private function context(?int $projectId, array $candidates): MessageContext
     {
         return new MessageContext(

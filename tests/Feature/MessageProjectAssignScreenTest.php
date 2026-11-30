@@ -58,8 +58,9 @@ class MessageProjectAssignScreenTest extends TestCase
             ->actingAs($admin)
             ->display()
             ->assertOk()
-            ->assertSee('Tekta (новый)')
-            ->assertSee('Создать «Tekta» и привязать выбранные');
+            ->assertSee('Разобрать')
+            ->assertSee('[Tekta, Текта - Bug #2] Ping')
+            ->assertSee('Назначить всю цепочку');
     }
 
     /**

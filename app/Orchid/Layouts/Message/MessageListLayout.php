@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Orchid\Layouts\Message;
 
 use App\Models\Message;
+use App\Support\AdminTag;
 use Illuminate\Support\Str;
 use Orchid\Screen\Layouts\Table;
 use Orchid\Screen\TD;
@@ -26,7 +27,7 @@ class MessageListLayout extends Table
             TD::make('sender', 'Отправитель')
                 ->width('240')
                 ->style('vertical-align: top')
-                ->render(fn (Message $message) => '<div style="word-break:break-word;">'
+                ->render(fn (Message $message) => '<div class="table-token">'
                     .e((string) $message->sender)
                     .'</div>'),
             TD::make('subject', 'Тема')
@@ -47,13 +48,13 @@ class MessageListLayout extends Table
             : '<span class="text-muted">—</span>';
 
         return <<<HTML
-<div style="display:flex;flex-direction:column;gap:0.45rem;min-width:0;">
+<div class="table-rich" style="display:flex;flex-direction:column;gap:0.45rem;">
   <div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:0.5rem;">
-    <a href="{$url}">{$subject}</a>
+    <a class="table-title" title="{$subject}" href="{$url}">{$subject}</a>
     <span class="text-muted" style="font-size:0.85em;white-space:nowrap;">{$date}</span>
   </div>
-  <div style="color:#6c757d;font-size:0.9em;line-height:1.35;">{$summaryHtml}</div>
-  <div style="display:flex;flex-wrap:wrap;gap:0.35rem;">{$this->metaTags($message)}</div>
+  <div class="table-prose">{$summaryHtml}</div>
+  <div class="admin-tags">{$this->metaTags($message)}</div>
 </div>
 HTML;
     }
@@ -110,18 +111,15 @@ HTML;
 
     private function metaPill(string $label, string $value, ?string $url = null): string
     {
-        $inner = e($label).': '.e($value);
-        if ($url !== null && $url !== '') {
-            $inner = e($label).': <a class="inbox-meta-link" href="'.e($url)
-                .'" style="color:inherit!important;text-decoration:none!important;border-bottom:0!important;">'
-                .e($value)
-                .'</a>';
-        }
+        $tone = match ($label) {
+            'Классификация' => 'purple',
+            'Проект' => 'blue',
+            'Задача' => 'green',
+            'Событие' => 'blue',
+            'Менеджер' => $value === 'да' ? 'orange' : 'neutral',
+            default => 'neutral',
+        };
 
-        return sprintf(
-            '<span title="%1$s" style="display:inline-block;background:#eef1f4;color:#495057;border-radius:999px;padding:0.15rem 0.65rem;font-size:0.78rem;line-height:1.4;white-space:nowrap;">%2$s</span>',
-            e($label),
-            $inner,
-        );
+        return AdminTag::make($label, $value, $url, $tone);
     }
 }

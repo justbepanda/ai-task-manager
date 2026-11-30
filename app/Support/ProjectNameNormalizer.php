@@ -36,6 +36,7 @@ final class ProjectNameNormalizer
             $ch = mb_substr($value, $i, 1);
             if (isset(self::CYR_TO_LAT[$ch])) {
                 $out .= self::CYR_TO_LAT[$ch];
+
                 continue;
             }
             if (preg_match('/[a-z0-9]/u', $ch) === 1) {
@@ -44,6 +45,13 @@ final class ProjectNameNormalizer
         }
 
         return $out;
+    }
+
+    public static function isDistinctive(string $value): bool
+    {
+        return ! in_array(self::fold($value), array_map(self::fold(...), [
+            '', 'поддержка', 'техподдержка', 'support', 'разработка', 'сайт', 'проект', 'ЛК клиента и брокера', 'личный кабинет',
+        ]), true);
     }
 
     public static function equals(string $a, string $b): bool

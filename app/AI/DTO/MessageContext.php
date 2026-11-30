@@ -16,6 +16,7 @@ readonly class MessageContext
      * @param  list<array{field: string, ai_value: string|null, manager_value: string|null}>  $recentProjectCorrections
      * @param  array<string, mixed>|null  $conversationAgentState
      * @param  string  $analysisMode  full|technical_summary
+     * @param  list<array<string, mixed>>  $taskMessages
      */
     public function __construct(
         public array $message,
@@ -30,6 +31,7 @@ readonly class MessageContext
         public array $recentProjectCorrections = [],
         public ?array $conversationAgentState = null,
         public string $analysisMode = 'full',
+        public array $taskMessages = [],
     ) {}
 
     /**
@@ -42,6 +44,7 @@ readonly class MessageContext
             'message' => $this->message,
             'conversation_agent_state' => $this->conversationAgentState,
             'conversation_messages' => $this->conversationMessages,
+            'task_messages' => $this->taskMessages,
             'project' => $this->project,
             'instruction' => $this->instruction,
             'recent_events' => $this->recentEvents,

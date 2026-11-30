@@ -9,7 +9,7 @@ endif
 include $(PWD)/.env.example
 -include $(PWD)/.env
 
-.PHONY: help install install-backend build up up-backend up-backend-force down init-env clear-cache composer-install migrate test artisan wait-db docker-exec docker-compose-exec php db seed fresh-seed
+.PHONY: help install install-backend build up up-backend up-backend-force down init-env clear-cache composer-install migrate test artisan wait-db docker-daemon docker-exec docker-compose-exec php db seed fresh-seed
 
 .SILENT: php db
 
@@ -24,6 +24,8 @@ help:
 	@printf '			build PHP Docker image\n'
 	@make print-color-green TEXT='up'
 	@printf '			start project (web, php, db, redis, mailpit, queue, scheduler)\n'
+	@make print-color-green TEXT='docker-daemon'
+	@printf '		start Docker Engine in WSL if socket is missing\n'
 	@make print-color-green TEXT='up-backend'
 	@printf '		start web, php, db, redis\n'
 	@make print-color-green TEXT='down'
@@ -116,7 +118,10 @@ docker-exec:
 		docker exec -i $(APP_NAME)-$(CONTAINER) $(CONTAINER_CMD); \
 	fi
 
-docker-compose-exec:
+docker-daemon:
+	@bash scripts/ensure-docker-daemon.sh
+
+docker-compose-exec: docker-daemon
 	@docker compose $(COMPOSE_CMD)
 
 print-color-green:

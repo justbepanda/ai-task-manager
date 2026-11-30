@@ -112,10 +112,10 @@ Hermes
   │
   └── LlmProvider
          │
-         └── Gemini Flash   (MVP; сменяемый)
+         └── DeepSeek Flash   (текущий; Gemini остаётся через AI_PROVIDER=gemini)
 ```
 
-Бизнес-логику не привязывать к Gemini: меняется только `LlmProvider`.
+Бизнес-логику не привязывать к конкретной модели: меняется только `LlmProvider` (`AI_PROVIDER=deepseek|gemini`).
 
 ------
 
@@ -238,10 +238,13 @@ Redmine уведомления с определённого проекта та
 Сотрудник нашей компании.
 
 - ФИО, position, emails (JSON), telegram, phone, notes, is_active
-- M2M с `projects` через `executor_project` (независимо от клиентов)
+- M2M с `projects` через `executor_project` (агрегат / справочник на проекте)
+- M2M с `project_tasks` через `executor_project_task` (основная привязка исполнителей к задачам)
+- `manager_executor_id` на `ProjectTask` — менеджер конкретной задачи (обычно «Автор» из Redmine)
 - `fullName(): string`
 
 Сервис: `App\Domain\Executors\ExecutorService`.
+Ручное редактирование людей на задаче: `App\Domain\Tasks\ProjectTaskPeopleService`.
 
 ------
 
@@ -264,6 +267,8 @@ Project
 `ProjectTask` — единица работы внутри проекта. Redmine/Jira: один тикет = одна задача (много уведомлений). Клиентская почта без тикета: один `Conversation` ≈ одна задача (`source=email_thread`).
 
 Дополнительно: `agent_state` (JSON) — сжатая память диалога для Hermes (`topic`, `status`, `open_questions`, `commitments`, `waiting_for`, `last_summary`, …). Пишет Laravel после валидации Hermes (`UpdateConversationAgentMemory`), не сам LLM напрямую.
+
+У `Project` также есть `agent_state` (JSON) — сжатое состояние проекта (`topic`, `waiting_for`, `open_questions`, `last_summary`, …). Пишет `UpdateProjectAgentState` после Hermes; на карточке проекта в Orchid — блок только для чтения.
 
 ------
 
@@ -367,12 +372,15 @@ completed
 
 ```text
 client
+site_lead
 technical
 newsletter
 personal
 ignored
 unknown
 ```
+
+`site_lead` («Заявка с сайта») — формы с сайтов (обратный звонок, бронирование и т.п.): `SiteLeadMatcher` по доменам `classification.site_lead_domains` и темам `site_lead_subjects`. Не путать с `client` (живая переписка).
 
 `ignored` («Игнорируемое») — глобальный чёрный список (Яндекс ID, пароли приложений, системный шум). Отдельно от `technical` (Redmine/Jira и другие проектные технические источники).
 
@@ -409,6 +417,8 @@ project_id = null
 Не придумывать проект.
 
 Сообщение должно попасть в очередь на ручную классификацию.
+
+**Цепочка писем** — сущность `Conversation` (по `In-Reply-To` / `References` / Message-ID при импорте). Когда одно письмо в цепочке получает `project_id`, сервис `PropagateProjectToConversationMessages` привязывает тот же проект ко всем соседним письмам без проекта (кроме `ignored`), снимает `needs_manual` → `classified` и при необходимости ставит Hermes-анализ в очередь. Уже привязанные к другому проекту письма не перезаписываются.
 
 ------
 
@@ -527,6 +537,8 @@ No action
 
 Если да — создать ManagerAction.
 
+В одной переписке (`conversation` / `project_task`) одновременно остаётся только одно pending-действие — по самому новому письму. Более старые pending автоматически закрываются (`completed`) сервисом `SupersedeStaleConversationManagerActions`. Разовая зачистка: `manager-actions:supersede-stale` (кнопка в «Сервисные команды»).
+
 Для ответа клиенту создать draft.
 
 Менеджер должен иметь возможность:
@@ -557,12 +569,11 @@ AI не должен самостоятельно отправлять пись�
 
 Нужны Orchid-экраны:
 
-## Dashboard (`/admin`)
+## Главная (`/admin`)
 
-Показывать:
+Основной экран — задачи (`DashboardScreen` использует `ProjectTaskListScreen`): пять счётчиков статусов, фильтры проекта и workflow, список задач, ручное создание. Источник и статус источника — в свёрнутых дополнительных фильтрах.
 
-- счётчики: всего писем, pending, needs_manual, unknown, ignored, события/письма требующие внимания, pending ManagerAction, число проектов;
-- быстрые ссылки на pending actions, needs_manual сообщения и игнорируемые.
+Основное меню: Задачи, Проекты, Сообщения, Telegram. Справочники, действия менеджера, события, распределение, метрики, журналы, фильтры, настройки и управление доступом — в сворачиваемом «Дополнительно». Счётчики писем остаются во входящих, метрики гипотезы — на отдельном экране. Предложения помощника доступны из задачи.
 
 ------
 
@@ -580,7 +591,8 @@ CRUD проектов в Orchid.
 - список связанных сообщений;
 - список задач (`ProjectTask`);
 - список событий;
-- связанные клиенты / контакты / исполнители (read-only на карточке проекта).
+- связанные клиенты / контакты (read-only);
+- менеджеры и исполнители — **read-only агрегаты с задач** проекта (не выбираются на карточке проекта).
 
 ------
 
@@ -588,9 +600,17 @@ CRUD проектов в Orchid.
 
 Список `ProjectTask` (`platform.tasks`, `/admin/tasks`), пункт меню «Задачи» рядом с «Проекты».
 
-Фильтры: проект, источник (Redmine/Jira/переписка), статус.
-Карточка задачи (`platform.tasks.view`): ключ, проект, статус, связанные письма.
+Фильтры: проект, источник (Redmine/Jira/Aspro/переписка/вручную), **статус для менеджера** (`workflow_status`: нужно ответить, у специалиста, ждёт клиента, нужно тестирование, закрыта) и статус источника.
+Обзор (`/admin`) начинается со счётчиков этих статусов.
+Карточка задачи (`platform.tasks.view`): ключ, проект, оба статуса, **менеджер задачи** (`manager_executor_id`), **исполнители задачи** (M2M `executor_project_task`), связанные письма. Статус менеджера можно зафиксировать вручную. Новое письмо по закрытой задаче снова делает её активной (`TaskWorkflowService`), если оно новее `closed_at`.
+Ручное создание: `platform.tasks.create`. С карточки письма задачу можно сменить и перенести все письма с той же темой (`AttachMessagesToProjectTask`).
 С карточки проекта — таблица задач; из списка — ссылки на письма (`filter[project_task_id]`).
+
+`ProjectTaskSource::Aspro` — уведомления Aspro.Cloud (`Уведомление …` / `Уведомление Задача: …`, префиксы Re/Fwd снимаются); ключ — hash нормализованного title (`ProjectTaskKeyExtractor` / `MailSubjectGroupKey`). Одинаковые технические темы без номера тикета собирает `GroupMessagesBySubject`. Команда `tasks:organize` (кнопка в «Сервисные команды») пересобирает задачи по уже импортированным письмам.
+
+Память проекта — `project_memory_facts` (`ProjectMemoryService`): человек / правило / механика / заметка, можно закрепить. В контекст Hermes попадают эти факты, контакты проекта и более ранние письма **задачи** (`task_messages`), не только почтовая цепочка. Hermes может предложить `task_workflow` и `project_facts`; Laravel записывает их после валидации.
+
+Сервис ручного назначения людей: `App\Domain\Tasks\ProjectTaskPeopleService`.
 
 ------
 
@@ -627,13 +647,19 @@ CRUD проектов в Orchid.
 - проект;
 - результат анализа (с записью в `analysis_corrections`).
 
+Экран **«События»** (`platform.events`, `/admin/events`, меню «Работа» рядом с «Действия менеджера»):
+список `Event` (фильтры project / type / applied), колонки id→письмо, type, summary (полный), project, message, confidence, applied_at, created_at.
+Опционально карточка `platform.events.view`.
+
+**Заявки с сайта (site leads):** темы вроде «Заявка на обратный звонок» / «Заявка на бронирование» с доменов `classification.site_lead_domains` (в т.ч. rbi.ru) → `SiteLeadMatcher` → classification=`site_lead` (не ignored и не client), до blacklist `noreply@`. Hermes / AnalyzeMessage: `event_type=site_lead`, `requires_manager=true`. Stop-words заявок удаляются из `MailFilterSettingSeeder`.
+
 Экран **«Распределение по проектам»** (`platform.messages.assign`, `/admin/messages/assign`):
 группирует нераспределённые письма по кандидатам `ProjectMatcher` (порог `project_match_suggest_threshold`, без LLM),
 массовая привязка и создание проекта + привязка (`SuggestUnassignedMessageAssignments`, `BulkAttachMessagesToProject`).
 Ссылка в commandBar входящих и пункт меню «Распределение» под «Почта».
 
 Hermes LLM вызывается для:
-- `client` / `unknown` с `project_id` **или** с кандидатами `ProjectMatcher` (ambiguous/unmatched);
+- `client` / `site_lead` / `unknown` с `project_id` **или** с кандидатами `ProjectMatcher` (ambiguous/unmatched);
 - `technical` с известным `project_id` (режим `technical_summary` — краткий summary без draft).
 
 В контекст Hermes также входят `analysis_corrections` письма и недавние правки по проекту.
@@ -641,7 +667,7 @@ Hermes LLM вызывается для:
 Ежедневно (scheduler) `DetectClientFollowUpsJob` создаёт `ManagerAction` типа `follow_up`, если последнее письмо в диалоге — клиентское и старше `ai.follow_up.silence_days` (по умолчанию 3). CLI: `messages:detect-follow-ups`.
 
 Экран **«Сервисные команды»** (`platform.admin-tools`, `/admin/admin-tools`):
-кнопки для artisan (`mail:sync`, `messages:reprocess`, `--apply-mail-filters`, `messages:detect-follow-ups`, `projects:apply-people`, `projects:merge-duplicates`, `messages:repair-bodies`, `messages:purge-empty`, метрики) с описанием «что / когда»; результат в UI и в Журнале.
+кнопки для artisan (`mail:sync`, `messages:reprocess`, `--apply-mail-filters`, `messages:detect-follow-ups`, `manager-actions:supersede-stale`, `projects:apply-people`, `projects:merge-duplicates`, `messages:repair-bodies`, `messages:purge-empty`, метрики) с описанием «что / когда»; результат в UI и в Журнале.
 
 ------
 
@@ -670,8 +696,8 @@ Singleton `app_settings` (`AppSetting` / `AppSettingService`), экран Orchid
 1. `ProjectMatcher` (правила);
 2. `AutoCreateProjectFromIncomingMail` (Redmine, без LLM);
 3. если проект всё ещё `null` — `AutoAssignProjectViaLlm` (привязка к существующему или создание по `proposed_name`, только если `confidence` ≥ порога);
-4. `ApplyRedminePeopleToProject`: из тела `Автор:` → менеджер проекта (`projects.manager_executor_id` + executor), `Назначена:`/`Назначен:` → исполнитель проекта; при пробелах — `ApplyPeopleToProjectViaLlm` (менеджер/исполнители по содержанию письма, без перезаписи уже заданного менеджера);
-5. если есть проект (или кандидаты для client/unknown) — Hermes-анализ: summary / event / requires_manager / confidence;
+4. `ResolveOrCreateProjectTask`, затем `ApplyRedminePeopleToProject`: из тела `Автор:` / `* Автор:` → менеджер **задачи** (`project_tasks.manager_executor_id` + executor на задаче и проекте), `Назначена:`/`Назначен:` → исполнитель **задачи** (`executor_project_task`); при пробелах — `ApplyPeopleToProjectViaLlm` (менеджер/исполнители по содержанию письма, без перезаписи уже заданного менеджера задачи);
+5. если есть проект (или кандидаты для client/site_lead/unknown) — Hermes-анализ: summary / event / requires_manager / confidence;
 6. тема с `(Обратная связь)` → `requires_manager=true` (+ ManagerAction, если Event ещё нет).
 
 После включения галочек для уже классифицированных писем без проекта: `messages:reprocess --reclassify-unassigned` (кнопка в «Сервисные команды»). Queue worker периодически перезапускается (`--max-jobs=50`).
@@ -702,7 +728,7 @@ Draft ответа
 Отклонить
 ```
 
-Доменная логика — в сервисах (`ProjectService`, `ClientCompanyService`, `ClientContactService`, `ExecutorService`, `MessageManualOverrideService`, `ManagerActionService`, `MailFilterSettingService`, `AppSettingService`, `AutoCreateProjectFromIncomingMail`, `AutoAssignProjectViaLlm`, `SuggestUnassignedMessageAssignments`, `SuggestUnassignedMessageAssignmentsWithLlm`, `BulkAttachMessagesToProject`, `UpdateConversationAgentMemory`), не в Orchid screens.
+Доменная логика — в сервисах (`ProjectService`, `ClientCompanyService`, `ClientContactService`, `ExecutorService`, `MessageManualOverrideService`, `ManagerActionService`, `SupersedeStaleConversationManagerActions`, `PropagateProjectToConversationMessages`, `MailFilterSettingService`, `AppSettingService`, `AutoCreateProjectFromIncomingMail`, `AutoAssignProjectViaLlm`, `SuggestUnassignedMessageAssignments`, `SuggestUnassignedMessageAssignmentsWithLlm`, `BulkAttachMessagesToProject`, `UpdateConversationAgentMemory`), не в Orchid screens.
 
 ------
 
@@ -741,9 +767,9 @@ OutlookProvider
 
 ## Синхронизация
 
-Реализовать периодическую синхронизацию Яндекс.Почты.
+Периодическая синхронизация Яндекс.Почты — через Laravel Scheduler, **только если** `MAIL_SYNC_ENABLED=true`.
 
-Использовать Laravel Scheduler.
+Сейчас по умолчанию выключена: письма забираются командой `mail:sync` или кнопкой в «Сервисные команды». Интервал на случай включения — `MAIL_SYNC_INTERVAL_MINUTES`.
 
 Синхронизация должна быть идемпотентной.
 
@@ -777,6 +803,7 @@ YANDEX_IMAP_FOLDER=INBOX
 YANDEX_IMAP_SYNC_ALL_FOLDERS=true
 YANDEX_IMAP_FOLDER_EXCLUDE=Spam,Junk,Drafts,Draft,Sent,Outbox,Спам,Черновик,Отправленн,Исходящ
 YANDEX_IMAP_FIRST_SYNC_LIMIT=100
+MAIL_SYNC_ENABLED=false
 ```
 
 Синхронизация обходит **все папки** ящика (включая пользовательские и Корзину), у каждой свой `mail_sync_states.last_uid`. Исключаются спам/черновики/отправленные (см. `YANDEX_IMAP_FOLDER_EXCLUDE`). `YANDEX_IMAP_FOLDER` — стартовая папка для listing; при `SYNC_ALL_FOLDERS=false` синхронизируется только она.
@@ -791,6 +818,10 @@ YANDEX_IMAP_FIRST_SYNC_LIMIT=100
 Не выполнять длительный AI-анализ внутри HTTP request.
 
 Использовать очереди.
+
+При временных ошибках LLM (лимит 429, 5xx, сеть) `AnalyzeMessage` **не** ставит письмо в `failed` сразу: пишет `deferred` в журнал и повторно ставит `AnalyzeMessageJob` в очередь с backoff (`ai.queue.analyze_tries` / `ai.queue.analyze_backoff_seconds`, по умолчанию до 10 попыток: 1–30 мин). `failed` — только после исчерпания ретраев или при невалидном JSON / неизвестном enum.
+
+Аналогично для **LLM-распределения по проектам** (`AutoAssignProjectViaLlm`): при 429 письмо **не** уходит в `needs_manual` сразу — статус `classified` + `RetryAutoAssignProjectViaLlmJob`. В «Требует ручной обработки» — только после того, как LLM реально отработала и не назначила проект (ниже порога / unmatched), либо после исчерпания ретраев.
 
 Пример:
 
@@ -838,7 +869,7 @@ AI-запросы и ответы логировать таким образом
 
 # 16. Hermes + LLM Provider
 
-Не привязывать бизнес-логику к Gemini.
+Не привязывать бизнес-логику к конкретной модели.
 
 Слой агента:
 
@@ -858,12 +889,13 @@ interface LlmProvider
 }
 ```
 
-На первом этапе `LlmProvider` = **Gemini Flash**.
+Текущий `LlmProvider` = **DeepSeek Flash** (`deepseek-flash`). Запасной — Gemini (`AI_PROVIDER=gemini`).
 
-В будущем заменить:
+Дальше можно заменить:
 
 ```text
-Gemini Flash
+DeepSeek Flash
+→ Gemini
 → OpenAI
 → Claude
 → другая модель
@@ -1190,7 +1222,7 @@ project_id = null
 
 - `HermesAgent` + `DefaultHermesAgent`;
 - `LlmProvider` interface;
-- Gemini Flash implementation;
+- DeepSeek Flash implementation (`AI_PROVIDER=deepseek`; Gemini остаётся запасным);
 - Structured Agent Result + Laravel validation;
 - сохранение результата → Event / ManagerAction через доменные сервисы.
 
@@ -1280,3 +1312,67 @@ MVP считается готовым, когда:
 Главный приоритет:
 
 **рабочий проверяемый MVP > количество функций > архитектурная сложность.**
+
+## Telegram личного аккаунта (17.11.2026)
+
+Использовать MTProto через `danog/madelineproto`, не заменять личный аккаунт ботом. `telegram:account login|dialogs|listen`; приватная сессия в `storage/app/private/telegram/`. API ID/hash и владелец пользователя приложения задаются через env/config. Никогда не логировать секреты и код входа.
+
+`telegram_chats` — выбранные чаты пользователя с опциональным проектом. Экран `platform.telegram` позволяет добавлять и останавливать приём своих чатов. Listener принимает updates только этих чатов, передаёт их через `ImportTelegramMessageJob` → `ImportTelegramMessage` → нормализованный `Message` → общую очередь Hermes. M2M/новые внешние сервисы не нужны. Источник Message и ProjectTask — `telegram`; reply/topic определяют переписку. Импорт идемпотентный; исходящие сообщения используются как контекст, не создают запрос ответа менеджера. Базовая версия читает новые тексты/подписи без истории, вложений, правок/удалений и секретных чатов. Docker-сервис `telegram` включается отдельно через профиль после авторизации. Интеграция не отправляет сообщения.
+
+Ручной перенос всей переписки/одинаковых тем в задачу фиксируется в `analysis_corrections`; автоматическая пересборка не отменяет эти привязки. После переноса ставится повторный анализ последнего сообщения с общим контекстом, без удаления подтверждённых действий. Старые письма/результаты AI не перезаписывают более новый workflow. Новое сообщение новее `closed_at` открывает закрытую задачу даже при прежнем закрытом статусе источника.
+
+
+Подключение Telegram доступно в админке: API ID/hash → телефон → код → пароль 2FA. Параметры хранятся зашифрованными в приватном connection.enc; сессия общая с CLI/listener. Изменение подключения доступно владельцу.
+
+
+История Telegram: в админке доступна разовая загрузка последних 50/100 сообщений выбранного подключённого чата через ImportTelegramHistoryJob. Текст/подписи импортируются от старых к новым с reply/topic, без дубликатов, через общий анализ Hermes. Результат виден в таблице чатов после обновления. Job уникален на чат, без автоматических повторов при ограничениях Telegram; файлы не скачиваются.
+
+
+«Разобрать» объединяет распределение: одна строка на цепочку (Conversation или ключ Redmine/Jira/Aspro), назначение целиком проекту и существующей/новой задаче через AssignMessageChain. Задачи другого проекта отклоняются на сервере. В главном меню одна точка входа; прежние адреса открывают единый экран. Карточка задачи показывает общую постраничную хронологию почты и Telegram: источник, направление, текст и AI-сводка.
+
+
+## Обсуждения Telegram перед созданием задач
+
+Пользователь разрешил отправку ограниченного контекста текущему LLM-провайдеру для группировки. После импорта сообщения накапливаются 45 секунд после последнего поступления и анализируются пачками до 40. В контекст входят до 24 предыдущих сообщений этого чата за 7 дней и до 20 задач вероятных проектов с короткими выдержками. Hermes tool предлагает полное разбиение обсуждений и existing/new/review/context_only; Laravel проверяет IDs, проекты, полноту и отсутствие повторов. Автоприменение только при confidence ≥ 0.9 и допустимой принадлежности кандидатов. Новая задача — только для самостоятельного рабочего вопроса; подтверждения/бытовые реплики отдельно задач не создают. Ручные привязки и повторный импорт сохраняются.
+
+Импорт использует `OrganizeTelegramDiscussionsJob`, не немедленное создание задачи для каждой реплики. Пока анализ идёт, «Разобрать» показывает счётчик обработки. После анализа здесь только неоднозначные обсуждения; уверенные назначения идут в задачи. На одну пачку создаётся один анализ последнего сообщения каждого назначенного обсуждения, контекст доступен через Conversation/ProjectTask. При временных сбоях предусмотрены 3 попытки, затем сообщения группируются локально по паузам до 45 минут и попадают на ручной разбор с объяснением.
+
+Ранее загруженная история: `php artisan telegram:organize-discussions` (или `--chat=<id записи telegram_chats>`). Пересборка берёт только сообщения без ручных привязок, ещё не прошедшие новый анализ. Пустые прежние автоматические Telegram-задачи после переноса удаляются, если их статус не фиксировался вручную. Порог, пауза и размер пачки находятся в `config/telegram.php`.
+
+Обработка непрерывного потока не ждёт паузы бесконечно: максимальное накопление пачки 180 секунд. Неподтверждённые ссылки модели на проекты/задачи не применяются; само корректно выделенное обсуждение сохраняется и направляется на проверку. Первая реальная пересборка: 95 сообщений объединены в 15 обсуждений; уверенность назначения 0.3–0.7, поэтому автоматические привязки не применялись. Ручная привязка сохранена отдельно.
+
+
+Контрольные replay почты выполнять только по явному запросу на сброс, с полной SQL-копией. `mail:replay-quality` сохраняет исходные письма/MIME, очищает производные назначения и скрывает ещё не пришедшие письма в процессе анализа. Отчёты с приватными письмами хранятся в игнорируемом `storage/app/private/mail-replays/`, не в общедоступных docs. Качество оценивать по независимым явным признакам, не по confidence LLM и не по старым назначениям.
+
+
+### Проверенные признаки почтового проекта
+
+`config/mail_routing.php` хранит подтверждённые домены клиентов и ключи Jira отдельно от свободных ключевых слов. `ConfirmedMailProject` применяет их до слабых совпадений; создание проекта подчиняется настройке автосоздания и её порогу. Общие слова («поддержка», «сайт», «личный кабинет») не являются названиями/алиасами проекта при сопоставлении Redmine и объединении проектов.
+
+`MailRoutingText` сворачивает пробелы до ограничения длины контекста LLM. После появления новых проектов/задач `RevisitUnassignedMail` повторно проверяет ограниченную пачку ранее нераспределённой почты детерминированными правилами, сохраняя ручные исправления. Уведомления Aspro сопоставляются с названиями задач трекеров только при единственном подходящем проекте. Неопределённые технические письма после неудачного автоназначения требуют ручного разбора. Доставка паролей с отдельной технической темой исключается из LLM-маршрутизации.
+
+Регрессии: `tests/Feature/MailRoutingRegressionTest.php`. Качество на реальной почте проверяется повторением той же выборки через `mail:replay-quality`; наличие известных доменов/ключей в конфигурации нужно учитывать при интерпретации результата.
+
+
+Повторные проверки почты: `mail:replay-quality --offset=100 --limit=100 --reset-selected --backup=<SQL-копия> --run=<имя>` сбрасывает только автоматические результаты выбранной пачки. Ручные исправления/locked-задачи блокируют этот режим. Проекты, остальные письма и исходный MIME сохраняются. `MatchEmailDiscussion` объединяет ответы в одну email-задачу при единственной совместимой теме, общем внешнем участнике, одном владельце и близких датах (30 дней, `mail_routing.email_discussion_days`). Разные проекты, ручные назначения и неоднозначные совпадения не объединяются. RFC Conversation сохраняются; «Разобрать» группирует связанную переписку по email-задаче. Для рассылок одного глагола «отписаться» недостаточно: нужны заголовки/отправитель рассылки или подтверждённая подписка/ссылка, анализируется последний ответ. Ипотечные формы и формы «Объекты: …» с контактными данными доверенного источника распознаются до noreply-blacklist. Автоответы об отпуске исключаются из ручного разбора. Регрессии: `MailHoldoutFixesTest`.
+
+
+Догрузка архива использует уже обработанную почту как известный контекст; необработанные будущие письма текущей пачки по-прежнему скрыты. Восстановление обсуждения ищет единственную совместимую задачу в окне ±30 дней, поэтому старый импорт не создаёт дубль более нового известного обсуждения. У внутренней пересылки учитывается исходный автор из заголовка пересланного письма, а не произвольные адреса подписи. Известный внешний ключ задачи имеет приоритет над слабыми проектными признаками. Для Redmine без темы номер берётся из структурированного тела; при потерянном отправителе дополнительно требуются доверенный host (`mail_routing.redmine_hosts`), существующий тикет и совпавшее название. Исходные sender/subject/headers не подменяются. Рабочий дайджест Jira с упоминаниями остаётся technical; продуктовые/маркетинговые дайджесты с подтверждёнными признаками подписки — newsletter.
+
+
+Проверка пачки №301–400: правила `classification.system_notifications` описывают точные системные шаблоны (домен + тема + маркер тела); уведомление Figma `Your seat type has changed` не создаёт задачу или действие. Весь домен Figma не блокируется — комментарии по рабочим макетам продолжают обрабатываться. На исходящей HTTP-границе DeepSeek/Gemini `SensitiveDataSanitizer::redactPrompt` маскирует явные пароли/токены в промптах, включая JSON-контекст и цитаты; оригинальные письма и MIME не меняются. HTTP fake проверяет отсутствие секретных значений в запросах обоих провайдеров. Перед независимой разметкой нужно сверять смысл письма с текущими пользовательскими фильтрами; намеренно исключённые согласия портала, регистрации и заблокированный календарь не считать потерянными заявками. Реальные site_lead по-прежнему распознаются до noreply-blacklist. Предварительные версии меток и причины уточнений сохранять в приватном отчёте; не менять рабочие метки под ответы LLM.
+
+
+Пачка №401–500: `classification.newsletter_precedence_domains` задаёт проверенные домены, с которых приходят и реклама, и технические письма (Aspro). При наличии признаков подписки маркетинг получает newsletter до общего technical_sender; сообщения с внешним ключом задачи или доверенными рабочими ссылками Redmine/Jira сохраняют technical. Для остальных технических источников прежний приоритет сохранён. Newsletter/personal/ignored не проходят автоматическую LLM-маршрутизацию проекта, поиск людей и автоматическое создание задач; похожий номер тикета в теме не отменяет исключение. Регрессии — `MailMarketingRoutingTest`. В реальном replay дополнительно проверяется конкретный внешний ключ задачи, не только проект и совпадение task_id внутри цепочки.
+
+
+Пачка №501–600: подтверждённое пространство Jira SCRUM на kelnik.atlassian.net относится к «Планоплан.квартира»; jira_hosts ограничивает правило доверенным сервером, Re/Fwd снимаются до сопоставления. Активные действия объединяются прежде всего по project_task_id, затем по conversation_id; явно разделённые задачи одной переписки сохраняют собственные действия. Информационное обновление также устраняет старые дубли, оставляя последнее pending. Регрессии: MailSixthBatchFixesTest.
+
+
+Пачки №701–900: MailRoutingText::projectLinkTitles читает URL-кодированное имя Figma-документа (file/design/proto), только на figma.com/www.figma.com; query-параметры не используются, алиасы сопоставляются по границам слов. Используется в Aspro-кандидатах существующих проектов. Сводка Jira без внешнего ключа в теме получает проект по единственному пространству рабочих /browse/KEY-id ссылок: отправитель и host ссылок должны совпадать и входить в mail_routing.jira_hosts. Смешанные/неизвестные пространства не дают привязки; явный тикет в теме имеет приоритет над перекрёстными ссылками. Сводка нескольких тикетов не превращается в одну из этих задач и не создаёт email_thread (technical). Регрессии MailEighthNinthBatchFixesTest.
+
+
+Пачка №901–1000: подтверждённое пространство Jira в теме (или единственное пространство в сводке доверенного Jira-сервера) имеет приоритет над доменами сайтов в теле. Ссылки на тестовые и демонстрационные клиентские сайты не меняют владельца Jira-задачи. Проверки: MailTenthBatchFixesTest; обычная почта по-прежнему сопоставляется по своему домену.
+
+
+Aspro: tenant.aspro.cloud/aspro.ru — общая площадка команды, её имя не является клиентским проектом. AutoAssignProjectViaLlm отклоняет существующий или предложенный проект, совпадающий с именем tenant, если вне служебной ссылки нет независимого названия проекта/бренда. Confidence не обходит проверку. Query-параметры ссылки не считаются отдельным подтверждением. Проверки AsproTenantRoutingTest охватывают отказ при confidence=0.99, запрет создания по tenant, сохранение явного бренда и других клиентских проектов.

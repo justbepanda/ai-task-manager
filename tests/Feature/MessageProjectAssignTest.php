@@ -183,7 +183,7 @@ class MessageProjectAssignTest extends TestCase
             ->actingAs($admin)
             ->display()
             ->assertOk()
-            ->assertSee('Распределение по проектам');
+            ->assertSee('Разобрать');
     }
 
     /**

@@ -8,12 +8,16 @@ use App\Enums\ManagerActionType;
 use App\Enums\MessageClassification;
 use App\Enums\MessageProcessingStatus;
 use App\Enums\ProjectStatus;
+use App\Enums\ProjectTaskSource;
+use App\Enums\ProjectTaskStatus;
 use App\Jobs\ApplyMailFiltersJob;
 use App\Jobs\SyncYandexMailJob;
+use App\Models\AppSetting;
 use App\Models\ClientCompany;
 use App\Models\ClientContact;
 use App\Models\Event;
 use App\Models\Executor;
+use App\Models\MailFilterSetting;
 use App\Models\ManagerAction;
 use App\Models\Message;
 use App\Models\Project;
@@ -36,8 +40,11 @@ class OrchidAdminScreensTest extends TestCase
             ->actingAs($admin)
             ->display()
             ->assertOk()
-            ->assertSee('Обзор')
-            ->assertSee('Всего писем')
+            ->assertSee('Задачи')
+            ->assertSee('Нужно ответить')
+            ->assertSee('У специалиста')
+            ->assertSee('Новая задача')
+            ->assertDontSee('Всего писем')
             ->assertDontSee('Синхронизировать почту');
     }
 
@@ -51,7 +58,7 @@ class OrchidAdminScreensTest extends TestCase
             ->display()
             ->assertOk()
             ->assertSee('Проекты')
-            ->assertSee('Входящие');
+            ->assertSee('Сообщения');
 
         $this->screen('platform.projects.create')
             ->actingAs($admin)
@@ -84,10 +91,10 @@ class OrchidAdminScreensTest extends TestCase
         $project = Project::factory()->create(['name' => 'Task Project', 'status' => ProjectStatus::Active]);
         $task = ProjectTask::query()->create([
             'project_id' => $project->id,
-            'source' => \App\Enums\ProjectTaskSource::Redmine,
+            'source' => ProjectTaskSource::Redmine,
             'external_key' => '4242',
             'title' => 'Тестовая задача #4242',
-            'status' => \App\Enums\ProjectTaskStatus::Open,
+            'status' => ProjectTaskStatus::Open,
             'last_message_at' => now(),
         ]);
 
@@ -104,7 +111,37 @@ class OrchidAdminScreensTest extends TestCase
             ->display()
             ->assertOk()
             ->assertSee('#4242')
-            ->assertSee('Письма задачи');
+            ->assertSee('Общая история: почта и Telegram');
+    }
+
+    #[Test]
+    public function admin_can_open_events_list(): void
+    {
+        $admin = $this->makeAdmin();
+        $project = Project::factory()->create(['name' => 'Event Project', 'status' => ProjectStatus::Active]);
+        $message = Message::factory()->create([
+            'project_id' => $project->id,
+            'subject' => 'Клиентский вопрос',
+            'processing_status' => MessageProcessingStatus::Analyzed,
+            'classification' => MessageClassification::Client,
+        ]);
+        Event::query()->create([
+            'message_id' => $message->id,
+            'project_id' => $project->id,
+            'type' => EventType::ClientQuestion,
+            'summary' => 'Клиент спрашивает о сроках',
+            'confidence' => 0.91,
+            'payload' => [],
+            'applied_at' => null,
+        ]);
+
+        $this->screen('platform.events')
+            ->actingAs($admin)
+            ->display()
+            ->assertOk()
+            ->assertSee('События')
+            ->assertSee('Клиент спрашивает о сроках')
+            ->assertSee('Event Project');
     }
 
     #[Test]
@@ -118,7 +155,7 @@ class OrchidAdminScreensTest extends TestCase
             ->display()
             ->assertOk()
             ->assertSee('Действия менеджера')
-            ->assertSee('Approve me');
+            ->assertSee(route('platform.manager-actions.view', $action), false);
 
         $this->screen('platform.manager-actions.view', ['manager_action' => $action])
             ->actingAs($admin)
@@ -141,10 +178,10 @@ class OrchidAdminScreensTest extends TestCase
         $project = Project::factory()->create(['status' => ProjectStatus::Active]);
         $task = ProjectTask::query()->create([
             'project_id' => $project->id,
-            'source' => \App\Enums\ProjectTaskSource::Redmine,
+            'source' => ProjectTaskSource::Redmine,
             'external_key' => '99533',
             'title' => 'ЛК Брокера | Временное решение',
-            'status' => \App\Enums\ProjectTaskStatus::Open,
+            'status' => ProjectTaskStatus::Open,
         ]);
         $message = Message::factory()->create([
             'project_id' => $project->id,
@@ -214,7 +251,7 @@ class OrchidAdminScreensTest extends TestCase
             ])
             ->assertOk();
 
-        $settings = \App\Models\AppSetting::current();
+        $settings = AppSetting::current();
         $this->assertTrue($settings->auto_create_projects);
         $this->assertEqualsWithDelta(0.90, $settings->auto_create_confidence_threshold, 0.001);
         $this->assertTrue($settings->auto_assign_projects_llm);
@@ -239,12 +276,12 @@ class OrchidAdminScreensTest extends TestCase
                     'blocked_emails_text' => "noreply@\nmailer-daemon@",
                     'blocked_domains_text' => "id.yandex.ru\npassport.yandex.ru",
                     'subject_stop_words_text' => "Код подтверждения\nSecurity alert",
-                    'body_stop_words_text' => "Яндекс ID",
+                    'body_stop_words_text' => 'Яндекс ID',
                 ],
             ])
             ->assertOk();
 
-        $settings = \App\Models\MailFilterSetting::current();
+        $settings = MailFilterSetting::current();
         $this->assertSame(['noreply@', 'mailer-daemon@'], $settings->blocked_emails);
         $this->assertSame(['id.yandex.ru', 'passport.yandex.ru'], $settings->blocked_domains);
         $this->assertSame(['Код подтверждения', 'Security alert'], $settings->subject_stop_words);
@@ -261,7 +298,11 @@ class OrchidAdminScreensTest extends TestCase
             ->actingAs($admin)
             ->display()
             ->assertOk()
-            ->assertSee('Синхронизировать почту');
+            ->assertSee('Синхронизировать почту')
+            ->assertSee('Всего писем')
+            ->assertSee('Ожидают обработки')
+            ->assertSee('Требуют ручной обработки')
+            ->assertSee('Без проекта');
 
         $this->screen('platform.messages')
             ->actingAs($admin)
@@ -365,7 +406,8 @@ class OrchidAdminScreensTest extends TestCase
             ->display()
             ->assertOk()
             ->assertSee('Добавить клиента')
-            ->assertSee('Добавить исполнителя')
+            ->assertSee('Менеджеры задач')
+            ->assertSee('Исполнители задач')
             ->assertSee('Все задачи')
             ->assertSee('Все входящие');
 
@@ -445,10 +487,10 @@ class OrchidAdminScreensTest extends TestCase
         $project = Project::factory()->create(['status' => ProjectStatus::Active]);
         $task = ProjectTask::query()->create([
             'project_id' => $project->id,
-            'source' => \App\Enums\ProjectTaskSource::Redmine,
+            'source' => ProjectTaskSource::Redmine,
             'external_key' => '99522',
             'title' => 'СЕО - внедрение OG-разметки для блога на новом сайте',
-            'status' => \App\Enums\ProjectTaskStatus::Open,
+            'status' => ProjectTaskStatus::Open,
         ]);
         $message = Message::factory()->create([
             'subject' => 'View journal mail',

@@ -8,6 +8,7 @@ use App\Domain\Mail\MailFilterSettingService;
 use App\Domain\Messages\MessageManualOverrideService;
 use App\Domain\Messages\ReanalyzeMessage;
 use App\Domain\Messages\ResolveMessageSenderPerson;
+use App\Domain\Tasks\AttachMessagesToProjectTask;
 use App\Enums\MessageClassification;
 use App\Hermes\ProcessIncomingMessage;
 use App\Jobs\AnalyzeMessageJob;
@@ -15,14 +16,17 @@ use App\Models\AnalysisCorrection;
 use App\Models\Message;
 use App\Models\ProcessingLog;
 use App\Models\Project;
+use App\Models\ProjectTask;
 use App\Support\AdminLabels;
 use App\Support\EmailAddress;
 use App\Support\EmailLatestReplyExtractor;
 use App\Support\SensitiveDataSanitizer;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Orchid\Screen\Actions\Button;
 use Orchid\Screen\Actions\Link;
+use Orchid\Screen\Fields\CheckBox;
 use Orchid\Screen\Fields\Input;
 use Orchid\Screen\Fields\Select;
 use Orchid\Screen\Screen;
@@ -52,6 +56,8 @@ class MessageViewScreen extends Screen
             'override' => [
                 'classification' => $message->classification?->value,
                 'project_id' => $message->project_id,
+                'project_task_id' => $message->project_task_id,
+                'same_subject' => false,
             ],
         ];
     }
@@ -103,6 +109,14 @@ class MessageViewScreen extends Screen
                 Sight::make('subject', 'Тема'),
                 Sight::make('received_at', 'Дата')->render(fn (Message $m) => $m->received_at?->format('d.m.Y H:i:s') ?? '—'),
                 Sight::make('processing_status', 'Статус')->render(fn (Message $m) => e($m->processing_status->label())),
+                Sight::make('processing_error', 'Ошибка обработки')->render(function (Message $m) {
+                    $error = trim((string) ($m->processing_error ?? ''));
+                    if ($error === '') {
+                        return '—';
+                    }
+
+                    return e($error);
+                }),
                 Sight::make('ai_summary', 'Краткое описание')->render(fn (Message $m) => e((string) ($m->ai_summary ?: '—'))),
                 Sight::make('project', 'Проект')->render(function (Message $m) {
                     if ($m->project === null) {
@@ -196,6 +210,20 @@ class MessageViewScreen extends Screen
                     ->empty('Без проекта')
                     ->options(Project::query()->orderBy('name')->pluck('name', 'id')->all()),
 
+                Select::make('override.project_task_id')
+                    ->title('Задача')
+                    ->empty('Не менять')
+                    ->options($this->taskOptions()),
+
+                CheckBox::make('override.whole_conversation')
+                    ->title('Перенести всю переписку в выбранную задачу')
+                    ->sendTrueOrFalse(),
+
+                CheckBox::make('override.same_subject')
+                    ->title('Перенести все письма с той же темой')
+                    ->sendTrueOrFalse()
+                    ->help('Нужно, когда Aspro или Redmine не собрались в одну задачу.'),
+
                 Input::make('message.id')->type('hidden'),
             ])->title('Изменить'),
 
@@ -218,20 +246,27 @@ class MessageViewScreen extends Screen
                 TD::make('field', 'Поле')->width('180')
                     ->render(fn (AnalysisCorrection $c) => e(AdminLabels::correctionField((string) $c->field))),
                 TD::make('ai_value', 'Значение AI')
-                    ->render(fn (AnalysisCorrection $c) => e(\Illuminate\Support\Str::limit((string) ($c->ai_value ?? '—'), 80))),
+                    ->render(fn (AnalysisCorrection $c) => e(Str::limit((string) ($c->ai_value ?? '—'), 80))),
                 TD::make('manager_value', 'Значение менеджера')
-                    ->render(fn (AnalysisCorrection $c) => e(\Illuminate\Support\Str::limit((string) ($c->manager_value ?? '—'), 80))),
+                    ->render(fn (AnalysisCorrection $c) => e(Str::limit((string) ($c->manager_value ?? '—'), 80))),
                 TD::make('created_at', 'Время')->width('160')
                     ->render(fn (AnalysisCorrection $c) => $c->created_at?->format('d.m.Y H:i:s') ?? '—'),
             ])->title('Исправления анализа'),
         ];
     }
 
-    public function saveOverride(Request $request, Message $message, MessageManualOverrideService $service): void
-    {
+    public function saveOverride(
+        Request $request,
+        Message $message,
+        MessageManualOverrideService $service,
+        AttachMessagesToProjectTask $attachTasks,
+    ): void {
         $validated = $request->validate([
             'override.classification' => ['nullable', Rule::enum(MessageClassification::class)],
             'override.project_id' => ['nullable', 'integer', 'exists:projects,id'],
+            'override.project_task_id' => ['nullable', 'integer', 'exists:project_tasks,id'],
+            'override.same_subject' => ['nullable', 'boolean'],
+            'override.whole_conversation' => ['nullable', 'boolean'],
         ]);
 
         $data = $validated['override'] ?? [];
@@ -243,6 +278,17 @@ class MessageViewScreen extends Screen
                 : $message->project_id,
         ]);
 
+        $taskId = $data['project_task_id'] ?? null;
+        $sameSubject = (bool) ($data['same_subject'] ?? false);
+        $wholeConversation = (bool) ($data['whole_conversation'] ?? false);
+        if ($taskId !== null && $taskId !== '' && ($sameSubject || $wholeConversation || (int) $taskId !== (int) $message->project_task_id)) {
+            $task = ProjectTask::query()->findOrFail((int) $taskId);
+            $moved = $attachTasks->attach($task, [$message->id], $sameSubject, $wholeConversation);
+            Toast::info('Корректировки сохранены. К задаче перенесено писем: '.$moved.'.');
+
+            return;
+        }
+
         if ($service->shouldQueueAnalyze($message)) {
             AnalyzeMessageJob::dispatch($message->id);
             Toast::info('Сохранено. AI-анализ поставлен в очередь.');
@@ -251,6 +297,29 @@ class MessageViewScreen extends Screen
         }
 
         Toast::info('Корректировки сохранены.');
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function taskOptions(): array
+    {
+        return ProjectTask::query()
+            ->with('project')
+            ->orderByDesc('last_message_at')
+            ->orderByDesc('id')
+            ->limit(300)
+            ->get()
+            ->mapWithKeys(static function (ProjectTask $task): array {
+                $project = $task->project?->name;
+                $label = $task->displayLabel();
+                if ($project !== null) {
+                    $label = $project.' — '.$label;
+                }
+
+                return [$task->id => $label];
+            })
+            ->all();
     }
 
     public function reanalyze(Message $message, ReanalyzeMessage $reanalyze): void

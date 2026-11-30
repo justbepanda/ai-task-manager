@@ -2,12 +2,16 @@
 
 namespace Database\Seeders;
 
+use App\Domain\Projects\ProjectMemoryService;
+use App\Domain\Tasks\ResolveOrCreateProjectTask;
+use App\Domain\Tasks\TaskWorkflowService;
 use App\Enums\EventType;
 use App\Enums\MailSource;
 use App\Enums\ManagerActionStatus;
 use App\Enums\ManagerActionType;
 use App\Enums\MessageClassification;
 use App\Enums\MessageProcessingStatus;
+use App\Enums\ProjectMemoryKind;
 use App\Models\Conversation;
 use App\Models\Event;
 use App\Models\ManagerAction;
@@ -68,7 +72,7 @@ class DemoMailboxSeeder extends Seeder
             'sender' => 'pm@romashka-shop.ru',
             'recipients' => ['manager@agency.local'],
             'subject' => 'Re: Сроки исправления ошибки в корзине',
-            'body' => "Дополнительно: на iOS Safari корзина очищается после логина. Это критично для акций выходных.",
+            'body' => 'Дополнительно: на iOS Safari корзина очищается после логина. Это критично для акций выходных.',
             'received_at' => Carbon::now()->subHours(3),
             'classification' => MessageClassification::Client,
             'processing_status' => MessageProcessingStatus::Applied,
@@ -119,7 +123,7 @@ class DemoMailboxSeeder extends Seeder
             'sender' => 'digest@saas-news.example',
             'recipients' => ['manager@agency.local'],
             'subject' => 'Weekly SaaS Newsletter — Unsubscribe anytime',
-            'body' => "Your weekly digest of SaaS tips. Click unsubscribe to stop.",
+            'body' => 'Your weekly digest of SaaS tips. Click unsubscribe to stop.',
             'received_at' => Carbon::now()->subDay(),
             'classification' => MessageClassification::Newsletter,
             'processing_status' => MessageProcessingStatus::Classified,
@@ -141,7 +145,7 @@ class DemoMailboxSeeder extends Seeder
             'sender' => 'someone@random-domain.xyz',
             'recipients' => ['manager@agency.local'],
             'subject' => 'Вопрос по интеграции',
-            'body' => "Здравствуйте, хотим обсудить интеграцию с вашей командой. Это по какому проекту?",
+            'body' => 'Здравствуйте, хотим обсудить интеграцию с вашей командой. Это по какому проекту?',
             'received_at' => Carbon::now()->subHours(2),
             'classification' => MessageClassification::Unknown,
             'processing_status' => MessageProcessingStatus::NeedsManual,
@@ -165,7 +169,7 @@ class DemoMailboxSeeder extends Seeder
             'recipients' => ['manager@agency.local', 'frontend@agency.local'],
             'cc' => ['content@sever.example'],
             'subject' => '[Website] Нужен релиз блока новостей',
-            'body' => "Просьба запланировать релиз блока новостей на четверг. Макет во вложении (условно).",
+            'body' => 'Просьба запланировать релиз блока новостей на четверг. Макет во вложении (условно).',
             'received_at' => Carbon::now()->subHours(10),
             'classification' => MessageClassification::Client,
             'processing_status' => MessageProcessingStatus::Applied,
@@ -200,6 +204,19 @@ class DemoMailboxSeeder extends Seeder
         $this->logs($pending, [
             ['step' => 'imported', 'status' => 'ok'],
         ]);
+
+        $resolver = app(ResolveOrCreateProjectTask::class);
+        $workflow = app(TaskWorkflowService::class);
+        Message::query()->where('source', MailSource::Seed)->orderBy('received_at')->each(function (Message $message) use ($resolver, $workflow): void {
+            $task = $resolver->handle($message);
+            if ($task !== null) {
+                $workflow->refreshFromLatest($task);
+            }
+        });
+        app(ProjectMemoryService::class)->add(
+            $shop, ProjectMemoryKind::Rule,
+            'Вопросы клиента о сроках исправления корзины требуют ответа менеджера.', pinned: true,
+        );
     }
 
     private function conversation(Project $project, string $subject, string $threadId): Conversation

@@ -2,12 +2,21 @@
 
 namespace App\Domain\Projects;
 
+use App\Domain\Classification\MessageClassifier;
 use App\Domain\Projects\DTO\MatchResult;
 use App\Domain\Projects\DTO\ProjectCandidate;
+use App\Domain\Tasks\MatchAsproChatDiscussion;
+use App\Domain\Tasks\ProjectTaskKeyExtractor;
+use App\Enums\MailSource;
+use App\Enums\MessageClassification;
 use App\Enums\ProjectStatus;
 use App\Models\Message;
 use App\Models\Project;
+use App\Models\ProjectTask;
 use App\Support\EmailAddress;
+use App\Support\MailRoutingText;
+use App\Support\ProjectNameNormalizer;
+use Illuminate\Support\Collection;
 
 /**
  * Deterministic project candidate matching (AGENTS §7).
@@ -21,6 +30,23 @@ class ProjectMatcher
 
     public function match(Message $message): MatchResult
     {
+        if ($message->source === MailSource::Telegram && $message->project_id !== null) {
+            return new MatchResult($message->project_id, false, [
+                new ProjectCandidate($message->project_id, 1.0, ['selected_telegram_chat']),
+            ], ['selected_telegram_chat']);
+        }
+
+        $external = app(ProjectTaskKeyExtractor::class)->extract($message);
+        if ($external !== null && ($known = ProjectTask::query()->where('source', $external['source']->value)
+            ->where('external_key', $external['external_key'])->whereNotNull('project_id')
+            ->whereHas('project', fn ($q) => $q->where('status', ProjectStatus::Active))->first())) {
+            return new MatchResult($known->project_id, false,
+                [new ProjectCandidate($known->project_id, 1.0, ['existing_external_task'])], ['existing_external_task']);
+        }
+
+        if ($project = app(ConfirmedMailProject::class)->existing($message)) {
+            return new MatchResult($project->id, false, [new ProjectCandidate($project->id, 0.99, ['confirmed_source_identity'])], ['confirmed_source_identity']);
+        }
         $scores = [];
 
         $message->loadMissing('conversation');
@@ -46,6 +72,7 @@ class ProjectMatcher
             ->get();
 
         $this->scoreRedmineSubjectProjects($scores, $message, $subject, $projects);
+        $this->scoreAsproSubjectProjects($scores, $message, $subject, $projects);
 
         $redmineSubjectOnly = $this->redmineSubjectExtractor->appliesTo($message)
             && $this->redmineSubjectExtractor->extractNameCandidates($subject) !== [];
@@ -128,12 +155,60 @@ class ProjectMatcher
 
         usort($candidates, static fn (ProjectCandidate $a, ProjectCandidate $b) => $b->score <=> $a->score);
 
+        if ($candidates === [] && ($chatTask = app(MatchAsproChatDiscussion::class)->match($message)) !== null) {
+            return $this->resolve([
+                new ProjectCandidate($chatTask->project_id, 0.98, ['recent_confirmed_aspro_chat']),
+            ]);
+        }
+
+        if ($candidates === [] && ($known = $this->knownCorrespondent($message)) !== null) {
+            return $this->resolve([
+                new ProjectCandidate($known->id, (float) config('mail_routing.correspondent_match_score', 0.9), ['confirmed_correspondent_history']),
+            ]);
+        }
+
         return $this->resolve($candidates);
+    }
+
+    /** Only a unique, independently confirmed client relationship can fill a missing hint. */
+    private function knownCorrespondent(Message $incoming): ?Project
+    {
+        if ($incoming->source !== MailSource::Yandex || $incoming->analysisCorrections()->whereIn('field', ['project_id', 'project_task_id'])->exists()) {
+            return null;
+        }
+        $email = EmailAddress::extract($incoming->sender);
+        if ($email === null || in_array(EmailAddress::domain($email), config('mail_providers.own_domains', []), true)
+            || $email === EmailAddress::extract(config('mail_providers.yandex.username'))
+            || $email === EmailAddress::extract($incoming->user?->email)) {
+            return null;
+        }
+        if (! in_array(app(MessageClassifier::class)->classify($incoming)->classification, [MessageClassification::Client, MessageClassification::Unknown], true)) {
+            return null;
+        }
+        $known = Message::query()->where('source', 'yandex')->where('user_id', $incoming->user_id)
+            ->where('id', '!=', $incoming->id)->whereNotNull('project_id')->whereNotNull('conversation_id')
+            ->whereNotIn('processing_status', ['pending', 'failed'])->whereIn('classification', ['client', 'unknown'])
+            ->where('sender', 'like', '%'.$email.'%')
+            ->whereHas('project', fn ($q) => $q->where('status', ProjectStatus::Active))
+            ->with('project')->get()
+            ->filter(fn ($m) => EmailAddress::extract($m->sender) === $email);
+        if ($known->pluck('project_id')->unique()->count() !== 1 || $known->pluck('conversation_id')->unique()->count() < 2) {
+            return null;
+        }
+        foreach ($known as $message) {
+            $identity = app(ConfirmedMailProject::class)->identity($message);
+            if (($identity !== null && ProjectNameNormalizer::equals($identity['name'], $message->project->name))
+                || $message->analysisCorrections()->where('field', 'project_id')->exists()) {
+                return $message->project;
+            }
+        }
+
+        return null;
     }
 
     /**
      * @param  array<int, array{score: float, reasons: list<string>}>  $scores
-     * @param  \Illuminate\Support\Collection<int, Project>  $projects
+     * @param  Collection<int, Project>  $projects
      */
     private function scoreRedmineSubjectProjects(array &$scores, Message $message, string $subject, $projects): void
     {
@@ -175,6 +250,49 @@ class ProjectMatcher
                 $score,
                 'redmine_subject:'.$matched,
             );
+        }
+    }
+
+    /**
+     * Aspro.Cloud notifications: match project by name/keyword appearing in subject/body.
+     *
+     * @param  array<int, array{score: float, reasons: list<string>}>  $scores
+     * @param  Collection<int, Project>  $projects
+     */
+    private function scoreAsproSubjectProjects(array &$scores, Message $message, string $subject, $projects): void
+    {
+        $sender = mb_strtolower((string) ($message->sender ?? ''));
+        $senderEmail = EmailAddress::extract($message->sender) ?? '';
+        $isAspro = str_contains($sender, 'aspro')
+            || str_contains($senderEmail, 'aspro')
+            || str_starts_with(mb_strtolower($subject), 'уведомление')
+            || str_contains(mb_strtolower($subject), 'аспро');
+
+        if (! $isAspro) {
+            return;
+        }
+
+        $haystack = mb_strtolower($subject.' '.(string) ($message->body ?? ''));
+        $linkTitles = MailRoutingText::projectLinkTitles($message->body);
+        $score = (float) config('classification.aspro_project_match_score', 0.92);
+
+        foreach ($projects as $project) {
+            $needles = [(string) $project->name];
+            foreach ($project->matchingRule?->keywords ?? [] as $keyword) {
+                $needles[] = (string) $keyword;
+            }
+
+            foreach ($needles as $needle) {
+                $needle = trim($needle);
+                if (! ProjectNameNormalizer::isDistinctive($needle) || mb_strlen($needle) < 3) {
+                    continue;
+                }
+                if (mb_stripos($haystack, mb_strtolower($needle)) !== false
+                    || preg_match('/(?<![\p{L}\p{N}])'.preg_quote($needle, '/').'(?![\p{L}\p{N}])/iu', $linkTitles)) {
+                    $this->addScore($scores, (int) $project->id, $score, 'aspro_subject:'.$needle);
+                    break;
+                }
+            }
         }
     }
 

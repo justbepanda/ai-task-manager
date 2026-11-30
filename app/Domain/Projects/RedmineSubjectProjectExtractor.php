@@ -93,7 +93,7 @@ class RedmineSubjectProjectExtractor
      */
     public function matchProjectName(string $projectName, array $candidates): ?string
     {
-        if (ProjectNameNormalizer::fold($projectName) === '') {
+        if (! ProjectNameNormalizer::isDistinctive($projectName)) {
             return null;
         }
 

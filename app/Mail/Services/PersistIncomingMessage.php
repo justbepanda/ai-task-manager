@@ -3,6 +3,7 @@
 namespace App\Mail\Services;
 
 use App\Domain\Metrics\HypothesisMetricsRecorder;
+use App\Enums\MailSource;
 use App\Enums\MessageProcessingStatus;
 use App\Mail\DTO\NormalizedIncomingMessage;
 use App\Mail\Imap\ImapMessageMapper;
@@ -118,6 +119,13 @@ class PersistIncomingMessage
 
     private function resolveConversation(NormalizedIncomingMessage $incoming): Conversation
     {
+        $threadKey = $incoming->metadata['telegram_thread_key'] ?? null;
+        if ($incoming->source === MailSource::Telegram && is_string($threadKey) && $threadKey !== '') {
+            return Conversation::query()->firstOrCreate(['external_thread_id' => $threadKey], [
+                'subject' => $incoming->subject,
+            ]);
+        }
+
         $candidateIds = $this->threadCandidateIds($incoming);
 
         foreach ($candidateIds as $messageId) {
