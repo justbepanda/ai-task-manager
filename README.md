@@ -16,8 +16,8 @@ make fresh-seed        # migrate:fresh --seed (admin + фильтры почты
 
 Локальные credentials (только для local):
 
-- email: `developer@kelnik.ru`
-- password: `developer`
+- email: `demo@demo.ru`
+- password: `demo`
 
 Публичный сайт: [http://localhost/](http://localhost/) — пустая страница.
 
@@ -81,7 +81,7 @@ URL: `/admin/messages/assign` (правила), `/admin/messages/assign-llm` (LL
 
 `DatabaseSeeder` вызывает:
 
-1. `AdminUserSeeder` — Orchid admin (`developer@kelnik.ru` / `developer`)
+1. `AdminUserSeeder` — Orchid admin (`demo@demo.ru` / `demo`)
 2. `MailFilterSettingSeeder` — глобальный чёрный список
 3. `AppSettingSeeder` — настройки (автосоздание Redmine и LLM-распределение **вкл.** по умолчанию)
 

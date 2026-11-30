@@ -4,8 +4,8 @@ const path = require('path');
 
 const base = process.env.BASE_URL || 'http://web';
 const outDir = process.env.OUT_DIR || '/out';
-const email = process.env.ADMIN_EMAIL || 'developer@kelnik.ru';
-const password = process.env.ADMIN_PASSWORD || 'developer';
+const email = process.env.ADMIN_EMAIL || 'demo@demo.ru';
+const password = process.env.ADMIN_PASSWORD || 'demo';
 const width = Number(process.env.VIEWPORT_WIDTH || 1600);
 const height = Number(process.env.VIEWPORT_HEIGHT || 1000);
 

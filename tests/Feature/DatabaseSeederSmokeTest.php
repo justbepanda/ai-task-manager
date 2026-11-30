@@ -17,7 +17,7 @@ class DatabaseSeederSmokeTest extends TestCase
         $this->seed(DatabaseSeeder::class);
 
         $this->assertDatabaseHas('users', [
-            'email' => 'developer@kelnik.ru',
+            'email' => 'demo@demo.ru',
         ]);
 
         $this->assertDatabaseHas('mail_filter_settings', [
@@ -41,7 +41,7 @@ class DatabaseSeederSmokeTest extends TestCase
 
         $this->seed(DatabaseSeeder::class);
 
-        $this->assertSame(1, \App\Models\User::query()->where('email', 'developer@kelnik.ru')->count());
+        $this->assertSame(1, \App\Models\User::query()->where('email', 'demo@demo.ru')->count());
         $this->assertSame(1, \App\Models\MailFilterSetting::query()->count());
         $this->assertSame(1, \App\Models\AppSetting::query()->count());
     }
