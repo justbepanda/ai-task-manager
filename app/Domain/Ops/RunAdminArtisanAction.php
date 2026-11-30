@@ -65,7 +65,7 @@ class RunAdminArtisanAction
         $userId = Auth::id();
         if ($actionId === 'db_fresh_seed') {
             // Old session user was wiped; attribute log to reseeded admin if present.
-            $userId = User::query()->where('email', 'developer@kelnik.ru')->value('id');
+            $userId = User::query()->where('email', 'demo@demo.ru')->value('id');
             $userId = is_numeric($userId) ? (int) $userId : null;
         }
 

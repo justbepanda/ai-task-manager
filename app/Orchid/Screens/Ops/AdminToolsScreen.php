@@ -69,7 +69,7 @@ class AdminToolsScreen extends Screen
             $request->session()->invalidate();
             $request->session()->regenerateToken();
 
-            Toast::warning('БД очищена и засеяна. Войдите снова: developer@kelnik.ru / developer');
+            Toast::warning('БД очищена и засеяна. Войдите снова: demo@demo.ru / demo');
 
             return redirect()->to('/'.trim((string) config('platform.prefix', 'admin'), '/').'/login');
         }

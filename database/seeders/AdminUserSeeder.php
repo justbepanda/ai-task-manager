@@ -14,11 +14,17 @@ class AdminUserSeeder extends Seeder
 
         User::query()->where('email', 'admin@ai-tasks.local')->delete();
 
+        $legacy = User::query()->where('email', 'developer@kelnik.ru')->first();
+        if ($legacy !== null && ! User::query()->where('email', 'demo@demo.ru')->exists()) {
+            $legacy->email = 'demo@demo.ru';
+            $legacy->save();
+        }
+
         $user = User::query()->updateOrCreate(
-            ['email' => 'developer@kelnik.ru'],
+            ['email' => 'demo@demo.ru'],
             [
                 'name' => 'Developer',
-                'password' => 'developer',
+                'password' => 'demo',
                 'permissions' => $permissions,
             ],
         );
