@@ -10,6 +10,11 @@ return [
     | Matched against From address (exact email) or sender domain.
     |
     */
+    'system_notifications' => [
+        ['key' => 'planerka_meeting_confirmed', 'domains' => ['planerka.app'], 'subject_pattern' => '/^Подтверждено:\\s*Звонок\\s+\\d+\\s+мин\\b/iu', 'body_marker' => 'Запланирована новая встреча'],
+        ['key' => 'figma_seat_change', 'domains' => ['figma.com'], 'subject' => 'Your seat type has changed', 'body_marker' => 'An admin has changed your seat'],
+    ],
+
     'technical_senders' => [
         'noreply@github.com',
         'notifications@github.com',
@@ -55,6 +60,9 @@ return [
     */
     'newsletter_header_hints' => true,
 
+    // These vendors send marketing from the same domains as task notifications.
+    'newsletter_precedence_domains' => ['aspro.cloud', 'aspro.ru'],
+
     'newsletter_senders' => [
         'newsletter',
         'noreply@mailchimp.com',
@@ -92,6 +100,7 @@ return [
         'Заказ обратного звонка',
         'Заявка на бронирование',
         'Заявка на рассрочку',
+        'Заявка на получение ипотеки',
         'Заявка на обратную связь',
         'Новая заявка на обратную связь',
         'Заявка с сайта',

@@ -131,7 +131,7 @@ return [
 
     'resource' => [
         'stylesheets' => [
-            '/css/admin-inbox.css',
+            '/css/admin-inbox.css?v=20261127-tables-final',
         ],
         'scripts'     => [],
     ],

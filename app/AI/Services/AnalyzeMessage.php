@@ -2,15 +2,19 @@
 
 namespace App\AI\Services;
 
+use App\AI\ConfiguredLlmModel;
 use App\AI\DTO\AnalysisResult;
 use App\AI\Exceptions\AnalysisException;
 use App\AI\Exceptions\AnalysisValidationException;
-use App\Domain\Conversations\UpdateConversationAgentMemory;
 use App\Domain\Classification\SiteLeadMatcher;
+use App\Domain\Conversations\UpdateConversationAgentMemory;
 use App\Domain\Metrics\HypothesisMetricsRecorder;
+use App\Domain\Projects\ProjectMemoryService;
 use App\Domain\Projects\RedmineMailPeopleExtractor;
 use App\Domain\Projects\UpdateProjectAgentState;
+use App\Domain\Tasks\TaskWorkflowService;
 use App\Enums\EventType;
+use App\Enums\MailSource;
 use App\Enums\ManagerActionType;
 use App\Enums\MessageClassification;
 use App\Enums\MessageProcessingStatus;
@@ -21,6 +25,7 @@ use App\Jobs\ApplyEventJob;
 use App\Models\Event;
 use App\Models\Message;
 use App\Models\ProcessingLog;
+use App\Models\Project;
 use App\Support\SensitiveDataSanitizer;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -35,6 +40,8 @@ class AnalyzeMessage
         private readonly RedmineMailPeopleExtractor $redminePeople,
         private readonly UpdateConversationAgentMemory $agentMemory,
         private readonly UpdateProjectAgentState $projectAgentState,
+        private readonly ProjectMemoryService $projectMemory,
+        private readonly TaskWorkflowService $taskWorkflow,
         private readonly SiteLeadMatcher $siteLeadMatcher,
         private readonly LlmProvider $llm,
     ) {}
@@ -113,6 +120,11 @@ class AnalyzeMessage
                 }
             }
 
+            if ($message->source === MailSource::Telegram && ($message->metadata['outgoing'] ?? false)) {
+                $requiresManager = false;
+                $suggestedAction = ManagerActionType::NoAction;
+            }
+
             $message->fill([
                 'classification' => $classification,
                 'project_id' => $projectId,
@@ -141,11 +153,15 @@ class AnalyzeMessage
             $this->agentMemory->apply($message, $memoryResult, $rawFacts);
 
             if ($projectId !== null) {
-                $project = \App\Models\Project::query()->find($projectId);
+                $project = Project::query()->find($projectId);
                 if ($project !== null) {
-                    $this->projectAgentState->apply($project, $message->fresh() ?? $message, $memoryResult);
+                    $freshMessage = $message->fresh() ?? $message;
+                    $this->projectAgentState->apply($project, $freshMessage, $memoryResult);
+                    $this->projectMemory->recordFromAnalysis($project, $freshMessage, $rawFacts, $rawPayload);
                 }
             }
+
+            $this->taskWorkflow->applyFromAnalysis($message->fresh() ?? $message, $rawPayload);
 
             $event = Event::query()->create([
                 'message_id' => $message->id,
@@ -281,6 +297,6 @@ class AnalyzeMessage
     private function resolvedAiModel(): string
     {
         return $this->llm->lastModel()
-            ?: (string) config('ai.gemini.model', 'unknown');
+            ?: ConfiguredLlmModel::name();
     }
 }

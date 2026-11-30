@@ -61,6 +61,11 @@ class ProjectTaskKeyExtractorTest extends TestCase
             'subject' => 'Уведомление Задача: STAVNI — правка колл-трекинга',
         ]));
         $this->assertSame($result['external_key'], $again['external_key']);
+
+        $prefixed = (new ProjectTaskKeyExtractor)->extract(new Message([
+            'subject' => 'Re: Уведомление Задача: STAVNI - правка колл-трекинга',
+        ]));
+        $this->assertSame($result['external_key'], $prefixed['external_key']);
     }
 
     #[Test]

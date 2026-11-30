@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domain\Projects;
 
+use App\AI\ConfiguredLlmModel;
 use App\AI\Exceptions\AnalysisException;
 use App\Domain\Conversations\PropagateProjectToConversationMessages;
 use App\Domain\Metrics\HypothesisMetricsRecorder;
@@ -16,6 +17,9 @@ use App\Models\Message;
 use App\Models\ProcessingLog;
 use App\Models\Project;
 use App\Support\MailRoutingGuidance;
+use App\Support\MailRoutingText;
+use App\Support\ProjectNameNormalizer;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -43,7 +47,7 @@ class AutoAssignProjectViaLlm
             return null;
         }
 
-        if ($message->classification === MessageClassification::Ignored) {
+        if (in_array($message->classification, [MessageClassification::Ignored, MessageClassification::Newsletter, MessageClassification::Personal], true)) {
             return null;
         }
 
@@ -79,7 +83,7 @@ class AutoAssignProjectViaLlm
                         'error_type' => $e->errorType,
                         'retry' => true,
                         'ai_model' => $this->llm->lastModel()
-                            ?: (string) config('ai.gemini.model', 'unknown'),
+                            ?: ConfiguredLlmModel::name(),
                     ],
                 ]);
 
@@ -99,7 +103,7 @@ class AutoAssignProjectViaLlm
                     'error' => $e->getMessage(),
                     'error_type' => $e->errorType,
                     'ai_model' => $this->llm->lastModel()
-                        ?: (string) config('ai.gemini.model', 'unknown'),
+                        ?: ConfiguredLlmModel::name(),
                 ],
             ]);
 
@@ -117,7 +121,7 @@ class AutoAssignProjectViaLlm
                 'details' => [
                     'error' => $e->getMessage(),
                     'ai_model' => $this->llm->lastModel()
-                        ?: (string) config('ai.gemini.model', 'unknown'),
+                        ?: ConfiguredLlmModel::name(),
                 ],
             ]);
 
@@ -139,6 +143,18 @@ class AutoAssignProjectViaLlm
                     'threshold' => $threshold,
                     'payload' => $payload,
                 ],
+            ]);
+
+            return null;
+        }
+
+        if ($this->usesOnlyAsproTenantHint($message, $decision)) {
+            ProcessingLog::query()->create([
+                'message_id' => $message->id,
+                'step' => 'project_auto_assigned_llm',
+                'status' => 'skipped',
+                'details' => ['reason' => 'shared_aspro_tenant_without_project_evidence',
+                    'confidence' => $decision['confidence'], 'threshold' => $threshold],
             ]);
 
             return null;
@@ -203,8 +219,51 @@ class AutoAssignProjectViaLlm
         ];
     }
 
+    /** A shared workspace host is infrastructure, never client identity on its own. */
+    private function usesOnlyAsproTenantHint(Message $message, array $decision): bool
+    {
+        $text = MailRoutingText::compact($message->subject.' '.$message->body);
+        $clean = $text;
+        $tenants = [];
+        foreach (MailRoutingText::urls($text) as $url) {
+            $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+            if (preg_match('/^([a-z0-9-]+)\.aspro\.(?:cloud|ru)$/i', $host, $match)) {
+                $tenants[] = $match[1];
+                $clean = str_replace($url, ' ', $clean);
+            }
+        }
+        if ($tenants === []) {
+            return false;
+        }
+        $clean = preg_replace('/\b[a-z0-9-]+\.aspro\.(?:cloud|ru)\b/iu', ' ', $clean) ?? $clean;
+        $project = $decision['project'];
+        $names = $project !== null
+            ? array_merge([$project->name], $project->matchingRule?->keywords ?? [])
+            : array_merge([$decision['proposed_name'] ?? ''], $decision['aliases']);
+        $tenantMatches = false;
+        foreach ($tenants as $tenant) {
+            foreach ($names as $name) {
+                if (is_string($name) && ProjectNameNormalizer::matches($name, $tenant)) {
+                    $tenantMatches = true;
+                }
+            }
+        }
+        if (! $tenantMatches) {
+            return false;
+        }
+        $folded = ProjectNameNormalizer::fold($clean);
+        foreach (array_merge($names, $tenants) as $name) {
+            $name = is_string($name) ? ProjectNameNormalizer::fold($name) : '';
+            if (strlen($name) >= 3 && str_contains($folded, $name)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /**
-     * @param  \Illuminate\Support\Collection<int, Project>  $projects
+     * @param  Collection<int, Project>  $projects
      * @return array{
      *     project: ?Project,
      *     proposed_name: ?string,
@@ -367,7 +426,7 @@ PROMPT;
     }
 
     /**
-     * @param  \Illuminate\Support\Collection<int, Project>  $projects
+     * @param  Collection<int, Project>  $projects
      */
     private function userPrompt(Message $message, $projects, int $bodyChars): string
     {
@@ -384,7 +443,7 @@ PROMPT;
             ];
         })->values()->all();
 
-        $body = (string) ($message->body ?? '');
+        $body = MailRoutingText::projectRoutingText($message->body);
         if (mb_strlen($body) > $bodyChars) {
             $body = mb_substr($body, 0, $bodyChars).'…';
         }

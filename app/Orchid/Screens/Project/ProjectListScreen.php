@@ -16,7 +16,10 @@ class ProjectListScreen extends Screen
         return [
             'projects' => Project::query()
                 ->with(['instruction', 'matchingRule', 'tasks.managerExecutor'])
-                ->withCount('messages')
+                ->withCount(['messages', 'tasks',
+                    'tasks as needs_reply_count' => fn ($q) => $q->where('workflow_status', 'needs_reply'),
+                    'tasks as needs_testing_count' => fn ($q) => $q->where('workflow_status', 'needs_testing'),
+                ])
                 ->latest('id')
                 ->paginate(),
         ];
@@ -29,7 +32,7 @@ class ProjectListScreen extends Screen
 
     public function description(): ?string
     {
-        return 'CRUD проектов, инструкций и правил сопоставления писем.';
+        return 'Состояние проектов: где нужно ответить, что проверить и кто ведёт задачи.';
     }
 
     public function commandBar(): iterable

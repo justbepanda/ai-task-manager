@@ -3,30 +3,31 @@
 declare(strict_types=1);
 
 use App\Orchid\Screens\Activity\ActivityLogListScreen;
-use App\Orchid\Screens\Ops\AdminToolsScreen;
 use App\Orchid\Screens\Client\ClientCompanyEditScreen;
 use App\Orchid\Screens\Client\ClientCompanyListScreen;
 use App\Orchid\Screens\Client\ClientContactEditScreen;
 use App\Orchid\Screens\DashboardScreen;
+use App\Orchid\Screens\Event\EventListScreen;
+use App\Orchid\Screens\Event\EventViewScreen;
 use App\Orchid\Screens\Executor\ExecutorEditScreen;
 use App\Orchid\Screens\Executor\ExecutorListScreen;
 use App\Orchid\Screens\MailFilter\MailFilterSettingEditScreen;
-use App\Orchid\Screens\Settings\AppSettingEditScreen;
-use App\Orchid\Screens\Event\EventListScreen;
-use App\Orchid\Screens\Event\EventViewScreen;
 use App\Orchid\Screens\ManagerAction\ManagerActionListScreen;
 use App\Orchid\Screens\ManagerAction\ManagerActionViewScreen;
 use App\Orchid\Screens\Message\MessageListScreen;
-use App\Orchid\Screens\Message\MessageProjectAssignLlmScreen;
-use App\Orchid\Screens\Message\MessageProjectAssignScreen;
 use App\Orchid\Screens\Message\MessageViewScreen;
+use App\Orchid\Screens\Message\TriageScreen;
 use App\Orchid\Screens\Metrics\HypothesisMetricsScreen;
+use App\Orchid\Screens\Ops\AdminToolsScreen;
 use App\Orchid\Screens\Project\ProjectEditScreen;
 use App\Orchid\Screens\Project\ProjectListScreen;
 use App\Orchid\Screens\Role\RoleEditScreen;
 use App\Orchid\Screens\Role\RoleListScreen;
+use App\Orchid\Screens\Settings\AppSettingEditScreen;
+use App\Orchid\Screens\Task\ProjectTaskEditScreen;
 use App\Orchid\Screens\Task\ProjectTaskListScreen;
 use App\Orchid\Screens\Task\ProjectTaskViewScreen;
+use App\Orchid\Screens\Telegram\TelegramChatsScreen;
 use App\Orchid\Screens\User\UserEditScreen;
 use App\Orchid\Screens\User\UserListScreen;
 use App\Orchid\Screens\User\UserProfileScreen;
@@ -117,6 +118,12 @@ Route::screen('projects', ProjectListScreen::class)
         ->push('Проекты', route('platform.projects')));
 
 // Tasks (ProjectTask)
+Route::screen('tasks/create', ProjectTaskEditScreen::class)
+    ->name('platform.tasks.create')
+    ->breadcrumbs(fn (Trail $trail) => $trail
+        ->parent('platform.tasks')
+        ->push('Создать', route('platform.tasks.create')));
+
 Route::screen('tasks/{task}', ProjectTaskViewScreen::class)
     ->name('platform.tasks.view')
     ->whereNumber('task')
@@ -189,17 +196,17 @@ Route::screen('messages/ignored', MessageListScreen::class)
         ->parent('platform.index')
         ->push('Игнорируемые', route('platform.messages.ignored')));
 
-Route::screen('messages/assign', MessageProjectAssignScreen::class)
+Route::screen('messages/assign', TriageScreen::class)
     ->name('platform.messages.assign')
     ->breadcrumbs(fn (Trail $trail) => $trail
         ->parent('platform.messages')
-        ->push('Распределение', route('platform.messages.assign')));
+        ->push('Разобрать', route('platform.messages.assign')));
 
-Route::screen('messages/assign-llm', MessageProjectAssignLlmScreen::class)
+Route::screen('messages/assign-llm', TriageScreen::class)
     ->name('platform.messages.assign-llm')
     ->breadcrumbs(fn (Trail $trail) => $trail
         ->parent('platform.messages')
-        ->push('Распределение (LLM)', route('platform.messages.assign-llm')));
+        ->push('Разобрать', route('platform.messages.assign-llm')));
 
 Route::screen('settings', AppSettingEditScreen::class)
     ->name('platform.settings')
@@ -253,3 +260,7 @@ Route::screen('manager-actions', ManagerActionListScreen::class)
     ->breadcrumbs(fn (Trail $trail) => $trail
         ->parent('platform.index')
         ->push('Действия менеджера', route('platform.manager-actions')));
+
+Route::screen('telegram', TelegramChatsScreen::class)
+    ->name('platform.telegram')
+    ->breadcrumbs(fn (Trail $trail) => $trail->parent('platform.index')->push('Telegram', route('platform.telegram')));

@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace App\Domain\Tasks;
 
+use App\Domain\Projects\RedmineSubjectProjectExtractor;
+use App\Enums\MailSource;
 use App\Enums\ProjectTaskSource;
 use App\Enums\ProjectTaskStatus;
 use App\Models\Message;
+use App\Models\ProjectTask;
 
 /**
  * Detects external task identity from mail subject (Redmine / Jira).
@@ -23,9 +26,13 @@ final class ProjectTaskKeyExtractor
      */
     public function extract(Message $message): ?array
     {
-        $subject = trim((string) ($message->subject ?? ''));
-        if ($subject === '') {
+        if ($message->source === MailSource::Telegram) {
             return null;
+        }
+
+        $subject = MailSubjectGroupKey::stripPrefixes((string) ($message->subject ?? ''));
+        if ($subject === '') {
+            return $this->extractRedmineBody($message);
         }
 
         if ($redmine = $this->extractRedmine($subject)) {
@@ -51,6 +58,34 @@ final class ProjectTaskKeyExtractor
      *     status: ProjectTaskStatus|null
      * }|null
      */
+    private function extractRedmineBody(Message $message): ?array
+    {
+        $trustedSender = app(RedmineSubjectProjectExtractor::class)->appliesTo($message);
+        $body = (string) $message->body;
+        if (preg_match('/^(?:Bug|Support|Feature|New|Task|Other)\s+#(\d+):\s*([^\r\n]+)/mu', $body, $m) !== 1
+            || preg_match('~https?://[^\s/]+/issues/'.preg_quote($m[1], '~').'(?:[\s#?/]|$)~u', $body) !== 1) {
+            return null;
+        }
+        if (! $trustedSender) {
+            // A partially broken import may have lost From/Subject. Never infer its sender;
+            // recover only an already known ticket with matching title and trusted tracker URL.
+            if ($message->source !== MailSource::Yandex || trim((string) $message->sender) !== ''
+                || preg_match('~https?://([^\s/]+)/issues/'.preg_quote($m[1], '~').'(?:[\s#?/]|$)~u', $body, $url) !== 1
+                || ! in_array(strtolower($url[1]), config('mail_routing.redmine_hosts', []), true)
+                || preg_match('/^Задача\s+#'.preg_quote($m[1], '/').'\s+была обновлена/mu', $body) !== 1) {
+                return null;
+            }
+            $known = ProjectTask::query()->where('source', 'redmine')->where('external_key', $m[1])->first();
+            if ($known === null || MailSubjectGroupKey::normalizeTitle((string) $known->title) !== MailSubjectGroupKey::normalizeTitle(trim($m[2]))) {
+                return null;
+            }
+        }
+        preg_match('/^\*?\s*Статус:\s*([^\r\n]+)/mu', $body, $status);
+
+        return ['source' => ProjectTaskSource::Redmine, 'external_key' => $m[1],
+            'title' => mb_substr(trim($m[2]), 0, 180), 'status' => $this->statusFromHint(trim($status[1] ?? ''))];
+    }
+
     private function extractRedmine(string $subject): ?array
     {
         // [Project - Bug #99139] (Обратная связь) Title…
@@ -124,11 +159,11 @@ final class ProjectTaskKeyExtractor
         }
 
         $title = trim($m[1]);
-        if ($title === '' || mb_stripos($title, 'чат') !== false) {
+        $normalized = MailSubjectGroupKey::normalizeTitle($title);
+        if ($normalized === '' || $normalized === 'чат') {
             return null;
         }
 
-        $normalized = mb_strtolower($title);
         $key = 'aspro:'.substr(hash('sha256', $normalized), 0, 20);
 
         return [

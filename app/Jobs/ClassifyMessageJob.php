@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Enums\MailSource;
 use App\Enums\MessageProcessingStatus;
 use App\Hermes\ProcessIncomingMessage;
 use App\Models\Message;
@@ -33,6 +34,10 @@ class ClassifyMessageJob implements ShouldQueue
                 'message_id' => $this->messageId,
             ]);
 
+            return;
+        }
+
+        if ($message->source === MailSource::Telegram && in_array($message->metadata['discussion_status'] ?? null, ['pending', 'review', 'context_only'], true)) {
             return;
         }
 

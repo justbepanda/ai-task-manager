@@ -28,6 +28,43 @@ class SensitiveDataSanitizer
 
     private const MAX_JSON = 2000;
 
+    /** Redact credentials at the outbound LLM boundary, keeping JSON structurally intact. */
+    public static function redactPrompt(string $prompt): string
+    {
+        $decoded = json_decode($prompt, true);
+        if (is_array($decoded)) {
+            $redact = function ($value, $key = null) use (&$redact) {
+                if (is_string($key) && in_array(strtolower(str_replace(['-', ' '], '_', $key)), self::SECRET_KEYS, true)) {
+                    return '[redacted]';
+                }
+                if (is_array($value)) {
+                    $out = [];
+                    foreach ($value as $k => $v) {
+                        $out[$k] = $redact($v, $k);
+                    }
+
+                    return $out;
+                }
+
+                return is_string($value) ? self::redactText($value) : $value;
+            };
+
+            return json_encode($redact($decoded), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        }
+
+        return self::redactText($prompt);
+    }
+
+    private static function redactText(string $text): string
+    {
+        $text = preg_replace('/([?&](?:password|passwd|token|api_key|access_token|refresh_token)=)[^&#\s]+/iu', '$1[redacted]', $text) ?? $text;
+        $text = preg_replace('/((?:пароль|password|passwd|api[_ -]?key|access[_ -]?token|refresh[_ -]?token)\s*[:=](?:\s|<\/?(?:b|strong|span|i)[^>]*>)*)(?:"[^"\r\n]*"|\'[^\'\r\n]*\'|[^\s<]+)/iu', '$1[redacted]', $text) ?? $text;
+
+        $text = preg_replace('~(доступы\s*:?\s*)[^\s/<>()"\']+\s*/\s*[^\s<>()"\']+~iu', '$1[redacted] / [redacted]', $text) ?? $text;
+
+        return preg_replace('/(Bearer\s+)[a-z0-9._~+\/=-]{8,}/iu', '$1[redacted]', $text) ?? $text;
+    }
+
     /**
      * @param  array<string, mixed>|null  $details
      * @return array<string, mixed>|null

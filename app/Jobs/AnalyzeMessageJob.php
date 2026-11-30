@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\AI\Exceptions\AnalysisException;
 use App\AI\Services\AnalyzeMessage;
+use App\Enums\MailSource;
 use App\Enums\MessageClassification;
 use App\Enums\MessageProcessingStatus;
 use App\Models\Message;
@@ -26,6 +27,7 @@ class AnalyzeMessageJob implements ShouldQueue
 
     public function __construct(
         public int $messageId,
+        public bool $refresh = false,
     ) {
         $this->tries = max(1, (int) config('ai.queue.analyze_tries', 10));
         $backoff = config('ai.queue.analyze_backoff_seconds', [60, 120, 300, 600, 900, 1200, 1800]);
@@ -46,7 +48,11 @@ class AnalyzeMessageJob implements ShouldQueue
             return;
         }
 
-        if (in_array($message->processing_status, [
+        if ($message->source === MailSource::Telegram && in_array($message->metadata['discussion_status'] ?? null, ['pending', 'review', 'context_only'], true)) {
+            return;
+        }
+
+        if (! $this->refresh && in_array($message->processing_status, [
             MessageProcessingStatus::Analyzed,
             MessageProcessingStatus::Applied,
         ], true)) {

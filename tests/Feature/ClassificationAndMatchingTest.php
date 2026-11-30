@@ -109,7 +109,7 @@ class ClassificationAndMatchingTest extends TestCase
 
         $this->assertSame(MessageClassification::Technical, $message->classification);
         $this->assertNull($message->project_id);
-        $this->assertSame(MessageProcessingStatus::Classified, $message->processing_status);
+        $this->assertSame(MessageProcessingStatus::NeedsManual, $message->processing_status);
         $this->assertProcessingSteps($message->id, ['classified', 'project_matched', 'hermes_pipeline', 'hermes_llm_skipped']);
         $this->assertSame(0, Event::query()->where('message_id', $message->id)->count());
     }

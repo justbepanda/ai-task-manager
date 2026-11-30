@@ -55,10 +55,10 @@ class AppSettingEditScreen extends Screen
         return [
             Layout::rows([
                 CheckBox::make('settings.auto_create_projects')
-                    ->title('Автоматически создавать проекты (Redmine)')
+                    ->title('Автоматически создавать проекты (подтверждённые источники)')
                     ->placeholder('Создавать проект из темы Redmine, если совпадения ещё нет')
                     ->sendTrueOrFalse()
-                    ->help('Только для писем от настроенных отправителей Redmine. Без LLM. Если включено вместе с LLM — срабатывает первым.'),
+                    ->help('Из темы Redmine или подтверждённого домена/Jira-ключа в правилах mail_routing. Без LLM. Если включено вместе с LLM — срабатывает первым.'),
 
                 Input::make('settings.auto_create_confidence_threshold')
                     ->type('number')

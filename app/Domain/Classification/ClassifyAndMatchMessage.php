@@ -6,10 +6,12 @@ use App\Domain\Classification\DTO\ClassificationResult;
 use App\Domain\Conversations\PropagateProjectToConversationMessages;
 use App\Domain\Metrics\HypothesisMetricsRecorder;
 use App\Domain\Projects\AutoCreateProjectFromIncomingMail;
+use App\Domain\Projects\ConfirmedMailProject;
 use App\Domain\Projects\DTO\MatchResult;
 use App\Domain\Projects\ProjectMatcher;
 use App\Enums\MessageClassification;
 use App\Enums\MessageProcessingStatus;
+use App\Hermes\ProcessIncomingMessage;
 use App\Jobs\AnalyzeMessageJob;
 use App\Models\AppSetting;
 use App\Models\Message;
@@ -49,6 +51,15 @@ class ClassifyAndMatchMessage
                 : $match->projectId;
 
             $autoCreated = false;
+            if ($projectId === null && ! $match->ambiguous) {
+                $confirmed = app(ConfirmedMailProject::class)->createIfConfirmed($message, $classification->classification);
+                if ($confirmed !== null) {
+                    $projectId = $confirmed->id;
+                    $match = new MatchResult($projectId, false, $match->candidates, ['confirmed_source_identity']);
+                    $autoCreated = true;
+                }
+            }
+
             if ($projectId === null && $classification->classification !== MessageClassification::Ignored) {
                 $auto = $this->autoCreateProject->tryCreate(
                     $message,
@@ -243,7 +254,7 @@ class ClassifyAndMatchMessage
     }
 
     /**
-     * @deprecated Prefer {@see \App\Hermes\ProcessIncomingMessage}
+     * @deprecated Prefer {@see ProcessIncomingMessage}
      */
     public function dispatchAnalyzeIfNeeded(Message $message, bool $shouldDispatch): void
     {

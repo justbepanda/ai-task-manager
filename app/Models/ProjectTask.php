@@ -4,11 +4,13 @@ namespace App\Models;
 
 use App\Enums\ProjectTaskSource;
 use App\Enums\ProjectTaskStatus;
+use App\Enums\TaskWorkflowStatus;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Orchid\Screen\AsSource;
 
 #[Fillable([
@@ -17,6 +19,9 @@ use Orchid\Screen\AsSource;
     'external_key',
     'title',
     'status',
+    'workflow_status',
+    'workflow_locked',
+    'closed_at',
     'manager_executor_id',
     'last_message_at',
 ])]
@@ -29,6 +34,9 @@ class ProjectTask extends Model
         return [
             'source' => ProjectTaskSource::class,
             'status' => ProjectTaskStatus::class,
+            'workflow_status' => TaskWorkflowStatus::class,
+            'workflow_locked' => 'boolean',
+            'closed_at' => 'datetime',
             'last_message_at' => 'datetime',
         ];
     }
@@ -53,6 +61,11 @@ class ProjectTask extends Model
         return $this->hasMany(Message::class);
     }
 
+    public function latestMessage(): HasOne
+    {
+        return $this->hasOne(Message::class)->ofMany(['received_at' => 'max', 'id' => 'max']);
+    }
+
     public function displayLabel(): string
     {
         $prefix = match ($this->source) {
@@ -60,6 +73,9 @@ class ProjectTask extends Model
             ProjectTaskSource::Jira => $this->external_key,
             ProjectTaskSource::Aspro => $this->title ?: 'Aspro',
             ProjectTaskSource::EmailThread => 'Диалог',
+            ProjectTaskSource::Telegram => 'Telegram',
+            ProjectTaskSource::Subject => $this->title ?: 'Тема',
+            ProjectTaskSource::Manual => $this->title ?: 'Задача',
         };
 
         $title = trim((string) ($this->title ?? ''));

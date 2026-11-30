@@ -69,6 +69,13 @@ services:
       - db
       - redis
 
+  telegram:
+    <<: *php-common
+    container_name: ${APP_NAME}-telegram
+    profiles: [telegram]
+    command: php artisan telegram:account listen --no-interaction
+    restart: unless-stopped
+
   db:
     container_name: ${APP_NAME}-db
     image: mysql:8.4

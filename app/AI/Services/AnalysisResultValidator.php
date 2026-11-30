@@ -8,6 +8,8 @@ use App\AI\Exceptions\AnalysisValidationException;
 use App\Enums\EventType;
 use App\Enums\ManagerActionType;
 use App\Enums\MessageClassification;
+use App\Enums\ProjectMemoryKind;
+use App\Enums\TaskWorkflowStatus;
 
 class AnalysisResultValidator
 {
@@ -52,6 +54,22 @@ class AnalysisResultValidator
         $reason = $data['reason'] ?? null;
         if ($reason !== null && ! is_string($reason)) {
             throw new AnalysisValidationException('reason must be a string or null');
+        }
+
+        if (isset($data['task_workflow'])) {
+            $this->enumFrom($data['task_workflow'], TaskWorkflowStatus::class, 'task_workflow');
+        }
+        if (array_key_exists('project_facts', $data)) {
+            if (! is_array($data['project_facts']) || ! array_is_list($data['project_facts']) || count($data['project_facts']) > 20) {
+                throw new AnalysisValidationException('project_facts must be a list of at most 20 facts');
+            }
+            foreach ($data['project_facts'] as $fact) {
+                if (! is_array($fact) || ! is_string($fact['text'] ?? null)
+                    || trim($fact['text']) === '' || mb_strlen($fact['text']) > 500) {
+                    throw new AnalysisValidationException('project_facts text must be a non-empty string of at most 500 characters');
+                }
+                $this->enumFrom($fact['kind'] ?? null, ProjectMemoryKind::class, 'project_fact.kind');
+            }
         }
 
         $projectId = $this->resolveProjectId($data['project_id'] ?? null, $context);

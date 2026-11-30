@@ -28,13 +28,15 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withSchedule(function (Schedule $schedule): void {
-        $minutes = max(1, (int) config('mail_providers.sync_interval_minutes', 5));
-        $mailSync = $schedule->job(new SyncYandexMailJob);
+        if ((bool) config('mail_providers.sync_enabled', false)) {
+            $minutes = max(1, (int) config('mail_providers.sync_interval_minutes', 5));
+            $mailSync = $schedule->job(new SyncYandexMailJob);
 
-        if ($minutes === 1) {
-            $mailSync->everyMinute();
-        } else {
-            $mailSync->cron("*/{$minutes} * * * *");
+            if ($minutes === 1) {
+                $mailSync->everyMinute();
+            } else {
+                $mailSync->cron("*/{$minutes} * * * *");
+            }
         }
 
         if ((bool) config('ai.follow_up.enabled', true)) {

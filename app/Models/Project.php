@@ -67,6 +67,11 @@ class Project extends Model
         return $this->hasMany(ProjectTask::class);
     }
 
+    public function memoryFacts(): HasMany
+    {
+        return $this->hasMany(ProjectMemoryFact::class)->orderByDesc('pinned')->orderByDesc('id');
+    }
+
     public function events(): HasMany
     {
         return $this->hasMany(Event::class);

@@ -36,3 +36,7 @@ _ide_helper.php
 !/docker/logs/nginx/.gitignore
 /docker/logs/mysql/*
 !/docker/logs/mysql/.gitignore
+
+/storage/app/private/telegram/
+
+/storage/app/private/mail-replays/

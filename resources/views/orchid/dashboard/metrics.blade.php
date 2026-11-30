@@ -1,5 +1,5 @@
 <div class="mb-3">
-    <div class="row mb-2 g-3 g-mb-4">
+    <div class="row mb-2 g-3 g-mb-4 dashboard-metrics-grid">
         @foreach($metrics as $key => $metric)
             @php
                 $value = is_array($metric) ? ($metric['value'] ?? 0) : $metric;
@@ -9,7 +9,7 @@
             @endphp
             <div class="col">
                 @if(is_string($url) && $url !== '')
-                    <a href="{{ $url }}" class="p-4 bg-white rounded shadow-sm h-100 d-flex flex-column text-decoration-none text-reset dashboard-metric-card{{ $active ? ' is-active' : '' }}">
+                    <a href="{{ $url }}" class="p-4 bg-white rounded shadow-sm h-100 d-flex flex-column text-decoration-none text-reset dashboard-metric-card metric-tone-{{ $metric['tone'] ?? 'neutral' }}{{ $active ? ' is-active' : '' }}">
                         <small class="text-muted d-block mb-1">{{ __($key) }}</small>
                         <p class="h3 text-body-emphasis fw-light mt-auto mb-0">
                             {{ $value }}

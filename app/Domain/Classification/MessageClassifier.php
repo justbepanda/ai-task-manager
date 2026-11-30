@@ -3,11 +3,17 @@
 namespace App\Domain\Classification;
 
 use App\Domain\Classification\DTO\ClassificationResult;
+use App\Domain\Tasks\ProjectTaskKeyExtractor;
+use App\Enums\MailSource;
 use App\Enums\MessageClassification;
 use App\Enums\ProjectStatus;
 use App\Models\Message;
 use App\Models\Project;
+use App\Models\ProjectMatchingRule;
 use App\Support\EmailAddress;
+use App\Support\EmailLatestReplyExtractor;
+use App\Support\MailRoutingText;
+use Illuminate\Support\Collection;
 
 /**
  * Deterministic classification — first match wins (AGENTS §6, §22):
@@ -28,21 +34,57 @@ class MessageClassifier
 
     public function classify(Message $message): ClassificationResult
     {
+        if ($message->source === MailSource::Telegram) {
+            return new ClassificationResult(MessageClassification::Unknown, 0.2, ['telegram_requires_context']);
+        }
+
+        if (preg_match('/^(?:пароль|password)\s+[a-z0-9][a-z0-9_. -]*$/iu', trim((string) $message->subject)) === 1
+            && mb_strlen((string) $message->body) < 2000) {
+            return new ClassificationResult(MessageClassification::Ignored, 0.99, ['credential_delivery_no_llm']);
+        }
+
         // Before ignored: noreply@rbi.ru is on the blacklist but site leads are project work.
         if ($result = $this->matchSiteLead($message)) {
             return $result;
+        }
+
+        if ($this->isSiteConsentConfirmation($message)) {
+            return new ClassificationResult(MessageClassification::Ignored, 0.99, ['site_consent_confirmation']);
         }
 
         if ($result = $this->matchIgnored($message)) {
             return $result;
         }
 
+        $domain = EmailAddress::domain($message->sender);
+        foreach (config('classification.system_notifications', []) as $rule) {
+            $subjectMatches = isset($rule['subject_pattern'])
+                ? preg_match($rule['subject_pattern'], trim((string) $message->subject)) === 1
+                : mb_strtolower(trim((string) $message->subject)) === mb_strtolower($rule['subject'] ?? '');
+            if (in_array($domain, $rule['domains'] ?? [], true)
+                && $subjectMatches
+                && mb_stripos(MailRoutingText::compact($message->body), $rule['body_marker']) !== false) {
+                return new ClassificationResult(MessageClassification::Ignored, 0.99, ['system_notification:'.$rule['key']]);
+            }
+        }
+
+        $headers = $this->normalizedHeaders($message);
+        if (strtolower((string) ($headers['auto-submitted'] ?? '')) === 'auto-replied'
+            || preg_match('/^(?:automatic reply|auto(?:matic)?[- ]reply|out of office|автоматический ответ)\s*:/iu', trim((string) $message->subject))) {
+            return new ClassificationResult(MessageClassification::Ignored, 0.99, ['automatic_reply_context_only']);
+        }
+
+        $newsletter = $this->matchNewsletter($message);
+        if ($newsletter !== null && $this->newsletterMayOverrideTechnical($message) && ! $this->hasTrackerContext($message)) {
+            return $newsletter;
+        }
+
         if ($result = $this->matchTechnical($message)) {
             return $result;
         }
 
-        if ($result = $this->matchNewsletter($message)) {
-            return $result;
+        if ($newsletter !== null) {
+            return $newsletter;
         }
 
         if ($result = $this->matchPersonal($message)) {
@@ -58,6 +100,29 @@ class MessageClassifier
             confidence: (float) config('classification.confidence.unknown', 0.2),
             reasons: ['no_deterministic_rule_matched'],
         );
+    }
+
+    private function isSiteConsentConfirmation(Message $message): bool
+    {
+        $subject = trim((string) $message->subject);
+        if (! preg_match('/,\s*№\s*\d+\s*$/u', $subject)
+            || preg_match('/^(?:re|fw|fwd)(?:\[\d+\])?\s*:/iu', $subject)) {
+            return false;
+        }
+        $domain = EmailAddress::domain($message->sender);
+        $allowed = false;
+        foreach (EmailAddress::normalizeList(config('classification.site_lead_domains', [])) as $source) {
+            if ($domain !== null && ($domain === $source || str_ends_with($domain, '.'.$source))) {
+                $allowed = true;
+            }
+        }
+        if (! $allowed) {
+            return false;
+        }
+        $body = MailRoutingText::compact($message->body);
+        $body = preg_replace('/^ЖК\s+.{1,200}?,\s*корпус\s+[^,]+,\s*№\s*\d+\s+/iu', '', $body) ?? $body;
+
+        return preg_match('/^(?:Я,\s+.{1,200},\s*подтверждаю правильность внесенных мною данных|Клиент\s+.{1,200}\s+ознакомился с договором оферты и подтверждает свое согласие с ним)\.?\s*$/iu', $body) === 1;
     }
 
     private function matchIgnored(Message $message): ?ClassificationResult
@@ -89,6 +154,10 @@ class MessageClassifier
 
     private function matchTechnical(Message $message): ?ClassificationResult
     {
+        if (trim((string) $message->sender) === '' && trim((string) $message->subject) === ''
+            && app(ProjectTaskKeyExtractor::class)->extract($message) !== null) {
+            return new ClassificationResult(MessageClassification::Technical, 0.99, ['recovered_existing_tracker_ticket']);
+        }
         $senderEmail = EmailAddress::extract($message->sender);
         $senderDomain = EmailAddress::domain($message->sender);
         $subject = (string) ($message->subject ?? '');
@@ -193,9 +262,17 @@ class MessageClassifier
             }
         }
 
-        $body = (string) ($message->body ?? '');
+        // Plain-text mail often wraps URLs in <...>; strip_tags would erase unsubscribe evidence.
+        $raw = preg_replace('~<((?:https?|mailto):[^<>\s]+)>~iu', '$1', (string) $message->body) ?? (string) $message->body;
+        $raw = preg_replace('~<a\b[^>]*href=[\"\']([^\"\']+)[\"\'][^>]*>(.*?)</a>~isu', '$2 ($1)', $raw) ?? $raw;
+        $body = app(EmailLatestReplyExtractor::class)->latest($raw, 20000);
+        $subscriptionEvidence = preg_match('~https?://[^\s<>]*(?:unsubscribe|unsub|отпис)[^\s<>]*~iu', $body) === 1
+            || preg_match('/(?:отписаться\s+от\s+(?:рассылки|подписки)|unsubscribe\s+(?:from|here)|отказаться\s+от\s+рассылки)/iu', $body) === 1;
         foreach (config('classification.newsletter_body_patterns', []) as $pattern) {
             $pattern = (string) $pattern;
+            if (in_array(mb_strtolower($pattern), ['отписаться', 'unsubscribe', 'list-unsubscribe'], true) && ! $subscriptionEvidence) {
+                continue;
+            }
             if ($pattern !== '' && stripos($body, $pattern) !== false) {
                 return new ClassificationResult(
                     MessageClassification::Newsletter,
@@ -206,6 +283,42 @@ class MessageClassifier
         }
 
         return null;
+    }
+
+    private function newsletterMayOverrideTechnical(Message $message): bool
+    {
+        if (preg_match('/(?:дайджест|еженедельное обновление|weekly digest)/iu', (string) $message->subject)) {
+            return true;
+        }
+        $domain = EmailAddress::domain($message->sender);
+        foreach (config('classification.newsletter_precedence_domains', []) as $vendor) {
+            if ($domain !== null && ($domain === $vendor || str_ends_with($domain, '.'.$vendor))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function hasTrackerContext(Message $message): bool
+    {
+        if (app(ProjectTaskKeyExtractor::class)->extract($message) !== null) {
+            return true;
+        }
+        // Weekly work digests may link several tickets without naming one in their subject.
+        $body = (string) $message->body;
+        $senderDomain = EmailAddress::domain($message->sender) ?? '';
+        if (($senderDomain === 'atlassian.net' || str_ends_with($senderDomain, '.atlassian.net'))
+            && preg_match('~https?://[a-z0-9.-]+\.atlassian\.net/browse/[A-Z][A-Z0-9]+-\d+~u', $body)) {
+            return true;
+        }
+        foreach (config('mail_routing.redmine_hosts', []) as $host) {
+            if (preg_match('~https?://'.preg_quote($host, '~').'/issues/\d+~u', $body)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function matchPersonal(Message $message): ?ClassificationResult
@@ -298,7 +411,7 @@ class MessageClassifier
     }
 
     /**
-     * @return \Illuminate\Support\Collection<int, \App\Models\ProjectMatchingRule>
+     * @return Collection<int, ProjectMatchingRule>
      */
     private function activeMatchingRules()
     {

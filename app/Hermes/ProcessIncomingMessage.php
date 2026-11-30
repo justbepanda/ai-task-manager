@@ -9,7 +9,9 @@ use App\Domain\Projects\ApplyPeopleToProjectViaLlm;
 use App\Domain\Projects\ApplyRedmineFeedbackRequiresManager;
 use App\Domain\Projects\ApplyRedminePeopleToProject;
 use App\Domain\Projects\AutoAssignProjectViaLlm;
+use App\Domain\Projects\RevisitUnassignedMail;
 use App\Domain\Tasks\ResolveOrCreateProjectTask;
+use App\Enums\MailSource;
 use App\Enums\MessageClassification;
 use App\Enums\MessageProcessingStatus;
 use App\Hermes\DTO\HermesProcessResult;
@@ -19,6 +21,7 @@ use App\Models\AppSetting;
 use App\Models\Message;
 use App\Models\ProcessingLog;
 use App\Models\Project;
+use App\Models\ProjectTask;
 use App\Support\SensitiveDataSanitizer;
 use Illuminate\Support\Facades\Log;
 
@@ -45,9 +48,16 @@ class ProcessIncomingMessage
 
     public function handle(Message $message): HermesProcessResult
     {
+        if ($message->source === MailSource::Telegram && in_array($message->metadata['discussion_status'] ?? null, ['pending', 'review', 'context_only'], true)) {
+            return new HermesProcessResult($message, false, false);
+        }
+
         $result = $this->classifyAndMatch->handle($message);
 
-        return $this->continueFromLlmAssign($result['message']);
+        $processed = $this->continueFromLlmAssign($result['message']);
+        app(RevisitUnassignedMail::class)->handle();
+
+        return $processed;
     }
 
     /**
@@ -60,12 +70,16 @@ class ProcessIncomingMessage
     {
         $message = $message->fresh(['conversation']) ?? $message;
 
+        if ($message->source === MailSource::Telegram && in_array($message->metadata['discussion_status'] ?? null, ['pending', 'review', 'context_only'], true)) {
+            return new HermesProcessResult($message, false, false);
+        }
+
         $llmAssignAttempted = false;
         $llmAssignApplied = false;
 
         if ($message->project_id === null) {
             $llmAssignAttempted = (bool) AppSetting::current()->auto_assign_projects_llm
-                && $message->classification !== MessageClassification::Ignored;
+                && ! in_array($message->classification, [MessageClassification::Ignored, MessageClassification::Newsletter, MessageClassification::Personal], true);
 
             if ($llmAssignAttempted) {
                 try {
@@ -227,6 +241,7 @@ class ProcessIncomingMessage
             MessageClassification::Client,
             MessageClassification::SiteLead,
             MessageClassification::Unknown,
+            MessageClassification::Technical,
         ], true)) {
             return $message;
         }
@@ -242,9 +257,9 @@ class ProcessIncomingMessage
         return $message->fresh() ?? $message;
     }
 
-    private function applyPeopleIfPossible(Message $message, ?\App\Models\ProjectTask $task = null): void
+    private function applyPeopleIfPossible(Message $message, ?ProjectTask $task = null): void
     {
-        if ($message->project_id === null) {
+        if ($message->project_id === null || in_array($message->classification, [MessageClassification::Ignored, MessageClassification::Newsletter, MessageClassification::Personal], true)) {
             return;
         }
 

@@ -23,6 +23,7 @@ final class SiteLeadMatcher
         'Заказ обратного звонка',
         'Заявка на бронирование',
         'Заявка на рассрочку',
+        'Заявка на получение ипотеки',
         'Заявка на обратную связь',
         'Новая заявка на обратную связь',
         'Заявка с сайта',
@@ -36,12 +37,17 @@ final class SiteLeadMatcher
         return $this->matchesParts(
             sender: $message->sender,
             subject: (string) ($message->subject ?? ''),
+            body: (string) ($message->body ?? ''),
         );
     }
 
-    public function matchesParts(?string $sender, string $subject): bool
+    public function matchesParts(?string $sender, string $subject, string $body = ''): bool
     {
-        if (! $this->subjectLooksLikeLead($subject)) {
+        $contactForm = preg_match('/ФИО\s*:.*Телефон\s*:/isu', strip_tags($body)) === 1
+            || preg_match('/(?:\+\s*7|8)(?:[\s()-]*\d){10}\b/u', strip_tags($body)) === 1;
+        $structuredForm = $contactForm
+            && preg_match('/^(?:Объекты\s*:|(?:Новая\s+)?Заявка\s+на\s+\S)/iu', trim($subject)) === 1;
+        if (! $this->subjectLooksLikeLead($subject) && ! $structuredForm) {
             return false;
         }
 

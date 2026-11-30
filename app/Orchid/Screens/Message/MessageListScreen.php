@@ -12,6 +12,7 @@ use App\Models\Message;
 use App\Orchid\Layouts\Dashboard\ClickableMetricsLayout;
 use App\Orchid\Layouts\Message\MessageFiltersLayout;
 use App\Orchid\Layouts\Message\MessageListLayout;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Orchid\Screen\Actions\Button;
 use Orchid\Screen\Actions\Link;
@@ -86,9 +87,6 @@ class MessageListScreen extends Screen
             Link::make('Распределить по проектам')
                 ->icon('bs.diagram-3')
                 ->route('platform.messages.assign'),
-            Link::make('Распределить (LLM)')
-                ->icon('bs.stars')
-                ->route('platform.messages.assign-llm'),
         ];
     }
 
@@ -165,7 +163,7 @@ class MessageListScreen extends Screen
     }
 
     /**
-     * @param  \Illuminate\Database\Eloquent\Builder<\App\Models\Message>  $query
+     * @param  Builder<Message>  $query
      * @param  array<string, mixed>  $filter
      */
     private function applyFiltersToQuery($query, array $filter): void

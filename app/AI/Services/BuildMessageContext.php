@@ -6,10 +6,13 @@ use App\AI\DTO\MessageContext;
 use App\Domain\Projects\RedmineSubjectProjectExtractor;
 use App\Enums\MessageClassification;
 use App\Models\AnalysisCorrection;
+use App\Models\ClientContact;
 use App\Models\Event;
 use App\Models\Message;
 use App\Models\Project;
+use App\Models\ProjectMemoryFact;
 use App\Support\EmailLatestReplyExtractor;
+use Illuminate\Support\Collection;
 
 class BuildMessageContext
 {
@@ -104,6 +107,25 @@ class BuildMessageContext
                 'agent_state' => is_array($message->project->agent_state) ? $message->project->agent_state : null,
             ];
             $instruction = $message->project->instruction?->body;
+            $project['contacts'] = $message->project->clientContacts()
+                ->limit(12)
+                ->get()
+                ->map(static fn (ClientContact $contact): array => [
+                    'name' => $contact->fullName(),
+                    'position' => $contact->position,
+                    'emails' => $contact->emails,
+                    'notes' => $contact->notes,
+                ])
+                ->all();
+            $project['memory'] = $message->project->memoryFacts()
+                ->limit(20)
+                ->get()
+                ->map(static fn (ProjectMemoryFact $fact): array => [
+                    'kind' => $fact->kind->value,
+                    'text' => $fact->body,
+                    'pinned' => $fact->pinned,
+                ])
+                ->all();
         }
 
         $recentEvents = [];
@@ -149,6 +171,8 @@ class BuildMessageContext
         return new MessageContext(
             message: [
                 'id' => $message->id,
+                'source' => $message->source->value,
+                'outgoing' => (bool) ($message->metadata['outgoing'] ?? false),
                 'sender' => $message->sender,
                 'recipients' => $message->recipients,
                 'cc' => $message->cc,
@@ -180,7 +204,66 @@ class BuildMessageContext
             recentProjectCorrections: $this->loadRecentProjectCorrections($message, $correctionsLimit),
             conversationAgentState: $conversationAgentState,
             analysisMode: $analysisMode,
+            taskMessages: $this->loadTaskMessages($message, $conversationMessages, $conversationBodyChars),
         );
+    }
+
+    /**
+     * Earlier messages of the same task (Aspro/Redmine often have no email thread).
+     *
+     * @param  list<array<string, mixed>>  $conversationMessages
+     * @return list<array<string, mixed>>
+     */
+    private function loadTaskMessages(Message $message, array $conversationMessages, int $bodyChars): array
+    {
+        if ($message->project_task_id === null) {
+            return [];
+        }
+
+        $skipIds = [$message->id];
+        foreach ($conversationMessages as $row) {
+            if (isset($row['id'])) {
+                $skipIds[] = (int) $row['id'];
+            }
+        }
+
+        $query = Message::query()
+            ->where('project_task_id', $message->project_task_id)
+            ->whereKeyNot($skipIds);
+
+        if ($message->received_at !== null) {
+            $query->where(function ($q) use ($message): void {
+                $q->where('received_at', '<', $message->received_at)
+                    ->orWhere(function ($q2) use ($message): void {
+                        $q2->where('received_at', '=', $message->received_at)
+                            ->where('id', '<', $message->id);
+                    });
+            });
+        } else {
+            $query->where('id', '<', $message->id);
+        }
+
+        return $query
+            ->orderByDesc('received_at')
+            ->limit(8)
+            ->get(['id', 'sender', 'subject', 'body', 'received_at', 'classification', 'ai_summary', 'agent_facts'])
+            ->sortBy('received_at')
+            ->values()
+            ->map(function (Message $m) use ($bodyChars): array {
+                $facts = is_array($m->agent_facts) ? $m->agent_facts : null;
+
+                return [
+                    'id' => $m->id,
+                    'sender' => $m->sender,
+                    'subject' => $m->subject,
+                    'received_at' => $m->received_at?->toIso8601String(),
+                    'classification' => $m->classification?->value,
+                    'ai_summary' => $m->ai_summary,
+                    'agent_facts' => $facts,
+                    'body' => $this->replyExtractor->latest((string) ($m->body ?? ''), min(240, $bodyChars)),
+                ];
+            })
+            ->all();
     }
 
     /**
@@ -238,7 +321,7 @@ class BuildMessageContext
     }
 
     /**
-     * @param  \Illuminate\Support\Collection<int, AnalysisCorrection>|iterable<AnalysisCorrection>  $corrections
+     * @param  Collection<int, AnalysisCorrection>|iterable<AnalysisCorrection>  $corrections
      * @return list<array{field: string, ai_value: string|null, manager_value: string|null}>
      */
     private function mapCorrections(iterable $corrections): array

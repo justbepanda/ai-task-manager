@@ -237,6 +237,10 @@ class ApplyProjectEventService
             ], true);
 
         if (! $needsHuman) {
+            if ($message !== null) {
+                $this->supersedeStaleActions->afterMessageProcessed($message);
+            }
+
             return null;
         }
 

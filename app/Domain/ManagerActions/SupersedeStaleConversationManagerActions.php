@@ -31,6 +31,12 @@ class SupersedeStaleConversationManagerActions
         return $this->consolidateGroupForMessageId($created->message_id);
     }
 
+    /** Consolidate existing duplicates even when the new event needs no new action. */
+    public function afterMessageProcessed(Message $message): int
+    {
+        return $this->consolidateGroupForMessageId($message->id);
+    }
+
     /**
      * Backfill: leave only the newest pending ManagerAction per conversation / task.
      *
@@ -120,17 +126,17 @@ class SupersedeStaleConversationManagerActions
      */
     private function relatedMessageIds(Message $message): array
     {
-        if ($message->conversation_id !== null) {
+        if ($message->project_task_id !== null) {
             return Message::query()
-                ->where('conversation_id', $message->conversation_id)
+                ->where('project_task_id', $message->project_task_id)
                 ->pluck('id')
                 ->map(static fn ($id) => (int) $id)
                 ->all();
         }
 
-        if ($message->project_task_id !== null) {
+        if ($message->conversation_id !== null) {
             return Message::query()
-                ->where('project_task_id', $message->project_task_id)
+                ->where('conversation_id', $message->conversation_id)
                 ->pluck('id')
                 ->map(static fn ($id) => (int) $id)
                 ->all();
@@ -151,12 +157,12 @@ class SupersedeStaleConversationManagerActions
                 $message = $action->message;
                 assert($message instanceof Message);
 
-                if ($message->conversation_id !== null) {
-                    return 'c:'.$message->conversation_id;
-                }
-
                 if ($message->project_task_id !== null) {
                     return 't:'.$message->project_task_id;
+                }
+
+                if ($message->conversation_id !== null) {
+                    return 'c:'.$message->conversation_id;
                 }
 
                 return 'solo:'.$action->id;
@@ -196,7 +202,7 @@ class SupersedeStaleConversationManagerActions
             }
 
             $note = sprintf(
-                'Автоматически закрыто: актуально действие #%d по более новому письму #%s в той же переписке.',
+                'Автоматически закрыто: актуально действие #%d по более новому письму #%s в той же задаче или переписке.',
                 $winner->id,
                 $winner->message_id !== null ? (string) $winner->message_id : '—',
             );

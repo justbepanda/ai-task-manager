@@ -98,6 +98,9 @@ class MergeProjects
     {
         $foldedNeedles = [];
         foreach ($needles as $needle) {
+            if (! ProjectNameNormalizer::isDistinctive($needle)) {
+                continue;
+            }
             $folded = ProjectNameNormalizer::fold($needle);
             if ($folded !== '') {
                 $foldedNeedles[$folded] = true;
@@ -121,6 +124,9 @@ class MergeProjects
                 $haystacks[] = (string) $keyword;
             }
             foreach ($haystacks as $hay) {
+                if (! ProjectNameNormalizer::isDistinctive($hay)) {
+                    continue;
+                }
                 $folded = ProjectNameNormalizer::fold($hay);
                 if ($folded !== '' && isset($foldedNeedles[$folded])) {
                     return $project;
